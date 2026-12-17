@@ -299,7 +299,7 @@ async def send_event_notification(
         )
     except Exception as e:
         # Log error but don't fail
-        print(f"Error sending event notification to {creator.telegram_chat_id}: {e}")
+        print(f"Error sending event notification ({type(e).__name__}).")
 
 
 def format_match_message(target_name: str, wishlist_text: str) -> str:
@@ -391,7 +391,7 @@ async def send_match_notifications(event_id: int, session: AsyncSession) -> None
             )
         except Exception as e:
             # Log error in production
-            print(f"Error sending notification to {user.telegram_chat_id}: {e}")
+            print(f"Error sending match notification ({type(e).__name__}).")
 
 
 def build_application(token: str) -> Application:
@@ -435,7 +435,7 @@ async def start_bot() -> None:
     try:
         application = build_application(settings.telegram_bot_token)
     except Exception as e:
-        print(f"Error initializing bot: {e}")
+        print(f"Error initializing Telegram bot ({type(e).__name__}).")
         return
 
     attempt = 0
@@ -457,7 +457,7 @@ async def start_bot() -> None:
                 delay = RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
                 attempt += 1
                 print(
-                    f"Could not start Telegram bot ({type(e).__name__}: {e}). "
+                    f"Could not start Telegram bot ({type(e).__name__}). "
                     f"Retrying in {delay}s."
                 )
                 await asyncio.sleep(delay)

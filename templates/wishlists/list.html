@@ -26,7 +26,7 @@
             <ul tabindex="0" class="menu menu-sm dropdown-content mt-3 z-[1] p-2 shadow bg-base-100 rounded-box w-52">
                 <li><a>{{ user.name }}</a></li>
                 <li><a>{{ user.email }}</a></li>
-                <li><a href="/logout">Logout</a></li>
+                {% include "logout.html" %}
             </ul>
         </div>
     </div>
@@ -50,7 +50,7 @@
                 {% endif %}
                 {% if item.checklist %}
                 <form method="post" action="/wishlists/{{ item.wishlist.id }}/checklist">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                    {% include "csrf_field.html" %}
                     <input type="hidden" name="revision" value="{{ item.revision }}" />
                     <ul class="space-y-2">
                         {% for index, text in item.checklist.items() %}
@@ -78,7 +78,8 @@
                     {% if not item.locked %}
                     <a href="/wishlists/{{ item.wishlist.id }}/edit" class="btn btn-sm btn-ghost">Edit</a>
                     <form method="post" action="/wishlists/{{ item.wishlist.id }}/delete" class="inline">
-                        <button type="submit" class="btn btn-sm btn-error" onclick="return confirm('Are you sure you want to delete this wishlist?')">Delete</button>
+                        {% include "csrf_field.html" %}
+                        <button type="submit" class="btn btn-sm btn-error" data-confirm="Are you sure you want to delete this wishlist?">Delete</button>
                     </form>
                     {% endif %}
                 </div>

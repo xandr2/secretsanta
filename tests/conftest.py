@@ -15,6 +15,9 @@ from typing import AsyncGenerator
 os.environ["TELEGRAM_BOT_TOKEN"] = ""
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
 os.environ["SECRET_KEY"] = "test-secret-key"
+os.environ["COOKIE_SECURE"] = "false"
+os.environ["COOKIE_DOMAIN"] = ""
+os.environ["COOKIE_SAME_SITE"] = "lax"
 
 import pytest
 import pytest_asyncio
@@ -136,10 +139,11 @@ async def authenticated_client(client: TestClient, test_user: User, db_session: 
     Returns:
         TestClient: Authenticated test client
     """
-    from tests.auth_helpers import setup_auth_override, teardown_auth_override
+    from tests.auth_helpers import enable_csrf, setup_auth_override, teardown_auth_override
     
     # Set up authentication override
     setup_auth_override(app, test_user)
+    enable_csrf(client)
     
     yield client
     

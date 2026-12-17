@@ -12,6 +12,7 @@ from app import database
 from app.main import app
 from app.models import Event, EventStatus, GlobalWishlist, Participant, User
 from app.routers import events, wishlists
+from tests.auth_helpers import read_csrf_token
 
 
 def checklist_fields(response):
@@ -178,6 +179,8 @@ async def test_upgrade_preserves_legacy_wishlists_and_snapshots(tmp_path, monkey
     monkeypatch.setattr(database, "engine", engine)
     try:
         async with engine.begin() as conn:
+            await conn.exec_driver_sql('CREATE TABLE "user" (id INTEGER PRIMARY KEY, name TEXT)')
+            await conn.exec_driver_sql('INSERT INTO "user" VALUES (1, \'Santa\')')
             await conn.exec_driver_sql(
                 "CREATE TABLE globalwishlist (id INTEGER PRIMARY KEY, content TEXT)"
             )
@@ -190,6 +193,10 @@ async def test_upgrade_preserves_legacy_wishlists_and_snapshots(tmp_path, monkey
         await database.init_db()
         await database.init_db()
         async with engine.connect() as conn:
+            user = await conn.exec_driver_sql(
+                'SELECT name, invite_attempt_window, invite_attempt_count FROM "user"'
+            )
+            assert user.one() == ("Santa", 0, 0)
             row = (
                 await conn.exec_driver_sql(
                     "SELECT content, price_min_cents, price_max_cents, completed_lines FROM globalwishlist"
@@ -241,6 +248,8 @@ async def test_concurrent_joins_cannot_overfill_event(tmp_path, monkeypatch):
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://test"
             ) as client:
+                form = await client.get("/events/join", headers={"x-test-user": "1"})
+                client.headers["x-csrf-token"] = read_csrf_token(form)
                 results = await asyncio.gather(
                     *(
                         client.post(

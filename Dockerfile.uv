@@ -29,10 +29,7 @@ RUN uv sync --locked --no-dev
 # without fast internet the server never starts and the health check fails
 # with "Connection refused".
 ENV PATH="/app/.venv/bin:$PATH" \
-    FORWARDED_ALLOW_IPS="*" \
     UV_NO_SYNC=1
-# FORWARDED_ALLOW_IPS lets uvicorn trust X-Forwarded-Proto from the reverse
-# proxy (e.g. Cloudflare Tunnel), so links the app builds use https.
 # UV_NO_SYNC: a deployment that still overrides the command with the old
 # `uv run uvicorn ...` (e.g. a container copied in Portainer) then runs the
 # installed app instead of downloading packages first.

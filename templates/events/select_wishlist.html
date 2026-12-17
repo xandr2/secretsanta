@@ -26,7 +26,7 @@
             <ul tabindex="0" class="menu menu-sm dropdown-content mt-3 z-[1] p-2 shadow bg-base-100 rounded-box w-52">
                 <li><a>{{ user.name }}</a></li>
                 <li><a>{{ user.email }}</a></li>
-                <li><a href="/logout">Logout</a></li>
+                {% include "logout.html" %}
             </ul>
         </div>
     </div>
@@ -58,8 +58,11 @@
                 <span>{{ error }}</span>
             </div>
             {% endif %}
-            <form method="post" action="/events/{{ event.id }}/join-confirm"{% if blocked %} onsubmit="return false;"{% endif %}>
+            <form method="post" action="/events/{{ event.id }}/join-confirm">
+                {% include "csrf_field.html" %}
+                {% if not can_view_event and not blocked %}
                 <input type="hidden" name="code" value="{{ event.code }}" />
+                {% endif %}
                 <div class="form-control mb-6">
                     <label class="label">
                         <span class="label-text font-semibold">Choose a Wishlist</span>

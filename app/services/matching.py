@@ -4,13 +4,15 @@ This module handles the derangement shuffle algorithm to match participants
 in Secret Santa events, ensuring no one is matched with themselves.
 """
 
-import random
+from secrets import SystemRandom
 from typing import List
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Event, EventStatus, Participant
+
+random = SystemRandom()
 
 
 async def get_event_for_update(event_id: int, session: AsyncSession) -> Event | None:

@@ -1,6 +1,5 @@
 """Owner checklist and public wishlist routes."""
 
-import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -9,6 +8,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import require_csrf
 from app.database import get_session
 from app.models import GlobalWishlist, Participant, User
 from app.services.wishlists import (
@@ -136,11 +136,10 @@ async def list_wishlists(
         }
         for wishlist, locked in rows
     ]
-    csrf_token = request.session.setdefault("checklist_csrf", secrets.token_urlsafe(32))
     return templates.TemplateResponse(
         request,
         "wishlists/list.html",
-        get_template_context(request, user=user, wishlists=wishlists, csrf_token=csrf_token),
+        get_template_context(request, user=user, wishlists=wishlists),
         headers={"Cache-Control": "private, no-store"},
     )
 
@@ -152,7 +151,7 @@ async def create_wishlist_form(request: Request, user: User | None = Depends(get
     return wishlist_form(request, user)
 
 
-@router.post("/create", response_class=HTMLResponse)
+@router.post("/create", response_class=HTMLResponse, dependencies=[Depends(require_csrf)])
 async def create_wishlist(
     request: Request,
     title: str = Form(...),
@@ -196,7 +195,7 @@ async def edit_wishlist_form(
     return wishlist_form(request, user, wishlist=wishlist)
 
 
-@router.post("/{wishlist_id}/edit", response_class=HTMLResponse)
+@router.post("/{wishlist_id}/edit", response_class=HTMLResponse, dependencies=[Depends(require_csrf)])
 async def update_wishlist(
     request: Request,
     wishlist_id: int,
@@ -225,21 +224,17 @@ async def update_wishlist(
     return RedirectResponse(url="/wishlists", status_code=302)
 
 
-@router.post("/{wishlist_id}/checklist")
+@router.post("/{wishlist_id}/checklist", dependencies=[Depends(require_csrf)])
 async def update_checklist(
     request: Request,
     wishlist_id: int,
     revision: Annotated[str, Form()],
-    csrf_token: Annotated[str, Form()],
     completed_lines: Annotated[list[int] | None, Form()] = None,
     user: User | None = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
     if not user:
         return RedirectResponse(url="/login", status_code=302)
-    expected = request.session.get("checklist_csrf", "")
-    if not expected or not secrets.compare_digest(expected.encode(), csrf_token.encode()):
-        raise HTTPException(status_code=403, detail="Refresh the wishlist page and try again.")
     wishlist = await require_owned_wishlist(session, wishlist_id, user.id, for_update=True)
     selected = set(completed_lines or [])
     if not selected <= checklist(wishlist.content).keys():
@@ -254,7 +249,7 @@ async def update_checklist(
     return RedirectResponse(url="/wishlists", status_code=303)
 
 
-@router.post("/{wishlist_id}/delete", response_class=HTMLResponse)
+@router.post("/{wishlist_id}/delete", response_class=HTMLResponse, dependencies=[Depends(require_csrf)])
 async def delete_wishlist(
     request: Request,
     wishlist_id: int,

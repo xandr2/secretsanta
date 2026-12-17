@@ -9,15 +9,17 @@ URLs can't be used to browse or join other people's events.
 
 import math
 import secrets
+import time
 from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import func, select
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import require_csrf
 from app.database import get_session
 from app.models import Event, EventStatus, GlobalWishlist, Participant, User
 from app.services.matching import check_and_trigger_matching, get_event_for_update
@@ -37,6 +39,36 @@ templates = Jinja2Templates(directory="templates")
 MATCHED_EVENT_ERROR = (
     "Unfortunately, this event is already finished and matching has been completed."
 )
+
+INVITE_ATTEMPTS_PER_MINUTE = 20
+
+
+async def limit_invite_attempts(session: AsyncSession, user_id: int, code: str | None) -> None:
+    """Apply the same per-account limit to every invite-code entry point."""
+    if not code:
+        return
+    window, elapsed = divmod(int(time.time()), 60)
+    new_window = User.invite_attempt_window < window
+    accepted = await session.scalar(
+        update(User)
+        .where(
+            User.id == user_id,
+            or_(new_window, User.invite_attempt_count < INVITE_ATTEMPTS_PER_MINUTE),
+        )
+        .values(
+            invite_attempt_window=window,
+            invite_attempt_count=case((new_window, 1), else_=User.invite_attempt_count + 1),
+        )
+        .returning(User.id)
+        .execution_options(synchronize_session=False)
+    )
+    await session.commit()
+    if accepted is None:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many invite attempts. Try again in a minute.",
+            headers={"Retry-After": str(60 - elapsed)},
+        )
 
 
 async def get_current_user(request: Request, session: AsyncSession = Depends(get_session)):
@@ -115,7 +147,7 @@ async def create_event_form(request: Request, user: Optional[User] = Depends(get
     )
 
 
-@router.post("/create", response_class=HTMLResponse)
+@router.post("/create", response_class=HTMLResponse, dependencies=[Depends(require_csrf)])
 async def create_event(
     request: Request,
     title: str = Form(...),
@@ -206,6 +238,7 @@ async def join_event_form(
 
     # If code is provided, check if event exists and is matched
     if code:
+        await limit_invite_attempts(session, user.id, code)
         result = await session.execute(select(Event).where(Event.code == normalize_code(code)))
         event = result.scalar_one_or_none()
 
@@ -224,7 +257,7 @@ async def join_event_form(
     )
 
 
-@router.post("/join", response_class=HTMLResponse)
+@router.post("/join", response_class=HTMLResponse, dependencies=[Depends(require_csrf)])
 async def join_event(
     request: Request,
     code: str = Form(...),
@@ -247,6 +280,7 @@ async def join_event(
 
     # Find event by code
     code = normalize_code(code)
+    await limit_invite_attempts(session, user.id, code)
     result = await session.execute(select(Event).where(Event.code == code))
     event = result.scalar_one_or_none()
 
@@ -308,6 +342,7 @@ async def select_wishlist_for_event(
     if not user:
         return RedirectResponse(url="/login", status_code=302)
 
+    await limit_invite_attempts(session, user.id, code)
     # Get event
     result = await session.execute(select(Event).where(Event.id == event_id))
     event = result.scalar_one_or_none()
@@ -352,7 +387,7 @@ async def select_wishlist_for_event(
     )
 
 
-@router.post("/{event_id}/join-confirm", response_class=HTMLResponse)
+@router.post("/{event_id}/join-confirm", response_class=HTMLResponse, dependencies=[Depends(require_csrf)])
 async def join_event_confirm(
     request: Request,
     event_id: int,
@@ -379,6 +414,7 @@ async def join_event_confirm(
     if not user:
         return RedirectResponse(url="/login", status_code=302)
 
+    await limit_invite_attempts(session, user.id, code)
     event = await get_event_for_update(event_id, session)
 
     if not event:
@@ -572,7 +608,7 @@ async def event_detail(
     )
 
 
-@router.post("/{event_id}/unjoin", response_class=HTMLResponse)
+@router.post("/{event_id}/unjoin", response_class=HTMLResponse, dependencies=[Depends(require_csrf)])
 async def unjoin_event(
     request: Request,
     event_id: int,
@@ -634,7 +670,7 @@ async def unjoin_event(
     return RedirectResponse(url="/dashboard", status_code=302)
 
 
-@router.post("/{event_id}/delete", response_class=HTMLResponse)
+@router.post("/{event_id}/delete", response_class=HTMLResponse, dependencies=[Depends(require_csrf)])
 async def delete_event(
     request: Request,
     event_id: int,

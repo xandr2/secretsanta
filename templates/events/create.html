@@ -26,7 +26,7 @@
             <ul tabindex="0" class="menu menu-sm dropdown-content mt-3 z-[1] p-2 shadow bg-base-100 rounded-box w-52">
                 <li><a>{{ user.name }}</a></li>
                 <li><a>{{ user.email }}</a></li>
-                <li><a href="/logout">Logout</a></li>
+                {% include "logout.html" %}
             </ul>
         </div>
     </div>
@@ -46,6 +46,7 @@
             </div>
             {% endif %}
             <form method="post" action="/events/create">
+                {% include "csrf_field.html" %}
                 <div class="form-control mb-4">
                     <label class="label" for="title">
                         <span class="label-text font-semibold">Title</span>

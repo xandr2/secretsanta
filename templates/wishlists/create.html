@@ -26,7 +26,7 @@
             <ul tabindex="0" class="menu menu-sm dropdown-content mt-3 z-[1] p-2 shadow bg-base-100 rounded-box w-52">
                 <li><a>{{ user.name }}</a></li>
                 <li><a>{{ user.email }}</a></li>
-                <li><a href="/logout">Logout</a></li>
+                {% include "logout.html" %}
             </ul>
         </div>
     </div>
@@ -41,6 +41,7 @@
             <div class="alert alert-error" role="alert">{{ error }}</div>
             {% endif %}
             <form method="post" action="/wishlists/create">
+                {% include "csrf_field.html" %}
                 {% include "wishlists/fields.html" %}
                 <div class="card-actions justify-end">
                     <a href="/wishlists" class="btn btn-ghost">Cancel</a>

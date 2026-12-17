@@ -7,6 +7,7 @@ including version information and common context variables.
 from fastapi import Request
 
 from app.__version__ import __version__
+from app.core.security import session_csrf_token
 
 
 def get_template_context(request: Request, **kwargs) -> dict:
@@ -31,6 +32,8 @@ def get_template_context(request: Request, **kwargs) -> dict:
         ```
     """
     context = {"request": request, "version": __version__}
+    if kwargs.get("user") is not None:
+        context["csrf_token"] = session_csrf_token(request)
     context.update(kwargs)
     return context
 

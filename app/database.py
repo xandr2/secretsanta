@@ -67,12 +67,16 @@ async def init_db() -> None:
             # Serialize schema inspection and upgrades across starting workers.
             await conn.exec_driver_sql("BEGIN IMMEDIATE")
         await conn.run_sync(SQLModel.metadata.create_all)
-        await conn.run_sync(upgrade_wishlist_schema)
+        await conn.run_sync(upgrade_schema)
 
 
-def upgrade_wishlist_schema(conn: Connection) -> None:
-    """Add wishlist fields to persistent databases created before checklists."""
+def upgrade_schema(conn: Connection) -> None:
+    """Add columns to persistent databases created by an earlier release."""
     additions = {
+        "user": {
+            "invite_attempt_window": "INTEGER NOT NULL DEFAULT 0",
+            "invite_attempt_count": "INTEGER NOT NULL DEFAULT 0",
+        },
         "globalwishlist": {
             "price_min_cents": "INTEGER",
             "price_max_cents": "INTEGER",
@@ -83,10 +87,13 @@ def upgrade_wishlist_schema(conn: Connection) -> None:
     inspector = inspect(conn)
     for table, columns in additions.items():
         existing = {column["name"] for column in inspector.get_columns(table)}
+        quoted_table = conn.dialect.identifier_preparer.quote(table)
         for name, definition in columns.items():
             if name not in existing:
                 optional = "IF NOT EXISTS " if conn.dialect.name == "postgresql" else ""
-                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {optional}{name} {definition}")
+                conn.exec_driver_sql(
+                    f"ALTER TABLE {quoted_table} ADD COLUMN {optional}{name} {definition}"
+                )
 
     conn.exec_driver_sql(
         "CREATE INDEX IF NOT EXISTS ix_participant_wishlist_id ON participant (wishlist_id)"

@@ -34,9 +34,11 @@ async def test_logout(client: TestClient, test_user: User):
     response = client.get("/dashboard", follow_redirects=False)
     assert response.status_code == 200
 
-    # Should redirect to login
-    response = client.get("/logout", follow_redirects=False)
-    assert response.status_code == 302
+    assert client.get("/logout", follow_redirects=False).status_code == 405
+    assert client.get("/dashboard", follow_redirects=False).status_code == 200
+
+    response = client.post("/logout", follow_redirects=False)
+    assert response.status_code == 303
     assert response.headers["location"] == "/login"
 
     # Session should be cleared

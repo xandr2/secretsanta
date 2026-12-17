@@ -53,6 +53,8 @@ class User(SQLModel, table=True):
     avatar: Optional[str] = None
     telegram_chat_id: Optional[int] = Field(default=None, index=True)
     connect_token: str = Field(default_factory=lambda: str(uuid4()), unique=True, index=True)
+    invite_attempt_window: int = 0
+    invite_attempt_count: int = 0
     created_at: datetime = Field(default_factory=utcnow)
 
     # Relationships

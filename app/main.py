@@ -12,12 +12,14 @@ from typing import Optional
 import authlib.deprecate  # noqa: F401 (installs Authlib's warning filter first)
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.bot import start_bot, stop_bot
 from app.core.config import settings
+from app.core.security import require_csrf
 from app.database import get_session, init_db
 from app.models import User
 from app.routers import events, profile, wishlists
@@ -67,11 +69,11 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
     except Exception as e:
-        print(f"Telegram bot task failed: {e}")
+        print(f"Telegram bot task failed ({type(e).__name__}).")
     try:
         await stop_bot()
     except Exception as e:
-        print(f"Error stopping bot: {e}")
+        print(f"Error stopping bot ({type(e).__name__}).")
 
 
 # Create FastAPI app
@@ -92,6 +94,23 @@ if settings.cookie_domain:
     cookie_kwargs["domain"] = settings.cookie_domain
 
 app.add_middleware(SessionMiddleware, **cookie_kwargs)
+
+
+@app.middleware("http")
+async def browser_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if response.headers.get("content-type", "").startswith("text/html"):
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' https: data:; object-src 'none'; "
+            "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        )
+    return response
+
+
+app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # Register routers
 app.include_router(wishlists.router)
@@ -206,19 +225,18 @@ async def google_auth_callback(
             import httpx
             access_token = token.get("access_token")
             if not access_token:
-                print(f"No access token in response. Token keys: {list(token.keys())}")
+                print("Google OAuth response is missing its access token.")
                 return RedirectResponse(url="/login?error=auth_failed", status_code=302)
             
             async with httpx.AsyncClient() as client:
                 resp = await client.get(
-                    "https://www.googleapis.com/oauth2/v2/userinfo",
+                    "https://openidconnect.googleapis.com/v1/userinfo",
                     headers={"Authorization": f"Bearer {access_token}"}
                 )
                 if resp.status_code == 200:
                     user_info = resp.json()
                 else:
                     print(f"Failed to fetch user info: Status {resp.status_code}")
-                    print(f"Response: {resp.text}")
                     return RedirectResponse(url="/login?error=auth_failed", status_code=302)
 
         google_id = user_info.get("sub") or user_info.get("id")
@@ -226,8 +244,8 @@ async def google_auth_callback(
         name = user_info.get("name", "")
         avatar = user_info.get("picture")
 
-        if not google_id or not email:
-            print(f"Missing user info: google_id={google_id}, email={email}")
+        if not google_id or not email or user_info.get("email_verified") is not True:
+            print("Google OAuth user info is missing a verified email or user ID.")
             return RedirectResponse(url="/login?error=invalid_user", status_code=302)
 
         # Check if user exists
@@ -258,20 +276,18 @@ async def google_auth_callback(
             await session.commit()
             await session.refresh(user)
 
-        # Set session
+        # Rotate session-specific data on login.
+        request.session.clear()
         request.session["user_id"] = user.id
 
         return RedirectResponse(url="/dashboard", status_code=302)
 
     except Exception as e:
-        # Log error for debugging
-        import traceback
-        print(f"OAuth callback error: {e}")
-        print(traceback.format_exc())
+        print(f"OAuth callback failed ({type(e).__name__}).")
         return RedirectResponse(url="/login?error=auth_failed", status_code=302)
 
 
-@app.get("/logout")
+@app.post("/logout", dependencies=[Depends(require_csrf)])
 async def logout(request: Request):
     """Logout route.
 
@@ -282,7 +298,7 @@ async def logout(request: Request):
         RedirectResponse: Redirect to login
     """
     request.session.clear()
-    return RedirectResponse(url="/login", status_code=302)
+    return RedirectResponse(url="/login", status_code=303)
 
 
 @app.get("/dashboard", response_class=HTMLResponse)

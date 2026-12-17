@@ -3,7 +3,7 @@
 This module provides utilities to mock authentication in tests.
 """
 
-from typing import Optional
+import re
 
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -88,3 +88,12 @@ def log_in(client, user: User) -> None:
     # The test client stores cookies from "testserver" under this domain, so
     # the app's own Set-Cookie (e.g. on logout) replaces this one.
     client.cookies.set("session", make_session_cookie(user.id), domain="testserver.local")
+    enable_csrf(client)
+
+
+def read_csrf_token(response) -> str:
+    return re.search(r'name="csrf_token" value="([^"]+)"', response.text)[1]
+
+
+def enable_csrf(client) -> None:
+    client.headers["x-csrf-token"] = read_csrf_token(client.get("/dashboard"))

@@ -8,7 +8,7 @@ import secrets
 import sys
 from typing import Optional
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -44,6 +44,13 @@ class Settings(BaseSettings):
     cookie_same_site: str = "lax"  # Options: "lax", "strict", "none"
     cookie_domain: Optional[str] = None  # Optional: set cookie domain (e.g., ".xandr2.com")
     log_level: str = "info"  # Log level for uvicorn: "critical", "error", "warning", "info", "debug", "trace"
+
+    @field_validator("secret_key")
+    @classmethod
+    def require_nonblank_secret(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("SECRET_KEY must not be blank")
+        return value
 
 
 # Global settings instance

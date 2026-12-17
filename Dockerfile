@@ -6,10 +6,7 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    FORWARDED_ALLOW_IPS="*"
-# FORWARDED_ALLOW_IPS lets uvicorn trust X-Forwarded-Proto from the reverse
-# proxy (e.g. Cloudflare Tunnel), so links the app builds use https.
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 # Copy dependency files first (for better layer caching)
 COPY requirements.txt .

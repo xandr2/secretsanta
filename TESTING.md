@@ -22,7 +22,7 @@ tests/
 
 ```bash
 # Run all unit tests
-uv run pytest tests/ -v
+uv run pytest tests/ -v -m 'not browser'
 
 # Run specific test file
 uv run pytest tests/test_auth.py -v
@@ -34,33 +34,16 @@ uv run pytest tests/test_auth.py::test_login_page -v
 uv run pytest tests/ --cov=app --cov-report=html
 ```
 
-### Browser Tests (Requires Running Server)
+### Browser Tests
 
-Browser tests use Playwright to test the UI in a real browser.
+Install Chromium and run the browser suite against an isolated local server:
 
-**Option 1: Manual Server Start**
-
-1. Start the server in one terminal:
-   ```bash
-   uv run uvicorn app.main:app --reload --port 8001
-   ```
-
-2. Run browser tests in another terminal:
-   ```bash
-   TEST_BASE_URL=http://localhost:8001 uv run pytest tests/test_browser_e2e.py -v --browser -m browser
-   ```
-
-**Option 2: Automated (Recommended)**
-
-Use the test runner script:
 ```bash
+uv run playwright install chromium
 ./run_tests.sh --browser
 ```
 
-Or use pytest-playwright directly:
-```bash
-uv run pytest tests/test_browser_e2e.py -v --browser -m browser
-```
+The runner uses a temporary in-memory database and disables Telegram and Google OAuth. To use an installed Chrome instead, pass `--browser-channel chrome`.
 
 ## Test Categories
 
@@ -99,14 +82,13 @@ def test_my_feature(client: TestClient):
 
 ```python
 import pytest
-from playwright.async_api import Page
+from playwright.sync_api import Page, expect
 
-@pytest.mark.asyncio
 @pytest.mark.browser
-async def test_my_ui_flow(page: Page, base_url: str):
+def test_my_ui_flow(page: Page, base_url: str):
     """Test UI flow."""
-    await page.goto(f"{base_url}/my-page")
-    await expect(page.locator("text=Expected Text")).toBeVisible()
+    page.goto(f"{base_url}/my-page")
+    expect(page.locator("text=Expected Text")).to_be_visible()
 ```
 
 ## Test Fixtures
@@ -144,8 +126,7 @@ TEST_BASE_URL=http://localhost:8000 uv run pytest tests/test_browser_e2e.py --br
 - Check that `db_session` fixture is being used
 
 ### Browser tests fail
-- Ensure server is running on the expected port
-- Check `TEST_BASE_URL` environment variable
+- Run the suite through `./run_tests.sh --browser` so the test server starts automatically.
 - Verify Playwright browsers are installed: `uv run playwright install chromium`
 
 ### Import errors

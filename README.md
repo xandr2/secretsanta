@@ -98,7 +98,7 @@ The application uses `pydantic-settings` which automatically loads variables fro
 - `LOG_LEVEL`: Logging level for uvicorn (default: "info"). Set to "error" to disable access logs in production. Options: "critical", "error", "warning", "info", "debug", "trace"
 - `PORT`: Port the Docker image listens on (default: `8001`). If you change it, change the `ports` mapping too
 - `COOKIE_SECURE`: Set to `true` when the site is served over HTTPS, so the login cookie is only sent over HTTPS (default: `false`)
-- `FORWARDED_ALLOW_IPS`: Proxy addresses whose `X-Forwarded-*` headers uvicorn trusts. The Docker image sets `*`, so links the app builds use `https` behind a reverse proxy such as Cloudflare Tunnel
+- `FORWARDED_ALLOW_IPS`: Trusted reverse-proxy addresses or networks. Uvicorn defaults to loopback. Set this to your proxy's address or network if the app runs behind a proxy such as Cloudflare Tunnel.
 
 ## Docker
 
@@ -210,3 +210,6 @@ The application automatically:
 - The database is created automatically in the `data/` directory
 - `uv.lock` is committed: the Docker build installs exactly the versions it pins
 
+### Rebuilding the stylesheet
+
+The app serves the committed `static/app.css` locally. After changing Tailwind classes in templates, rebuild it with `npm --prefix frontend ci --ignore-scripts` and `npm --prefix frontend run build`.
