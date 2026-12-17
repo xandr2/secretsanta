@@ -26,15 +26,21 @@
             <ul tabindex="0" class="menu menu-sm dropdown-content mt-3 z-[1] p-2 shadow bg-base-100 rounded-box w-52">
                 <li><a>{{ user.name }}</a></li>
                 <li><a>{{ user.email }}</a></li>
-                <li><a href="/logout">Logout</a></li>
+                {% include "logout.html" %}
             </ul>
         </div>
     </div>
 </div>
 
+{# A "blocked" error (event already matched) disables the form; a "retry" error doesn't. #}
+{% set blocked = error and not retry %}
+{% set can_view_event = current_participant or event.creator_id == user.id %}
 <div class="container mx-auto px-4 py-8 max-w-2xl">
     <h1 class="text-4xl font-bold mb-4">{% if current_participant %}Update Wishlist{% else %}Join{% endif %}: {{ event.title }}</h1>
-    <p class="text-base-content/70 mb-8">Select a wishlist or write a new one for this event.</p>
+    <p class="text-base-content/70 mb-8">
+        Select a wishlist or write a new one for this event.
+        {% if event.budget > 0 %}Event budget: ${{ "%.2f"|format(event.budget) }}.{% endif %}
+    </p>
     {% if current_participant %}
     <div class="alert alert-info mb-4">
         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" class="stroke-current shrink-0 w-6 h-6"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
@@ -52,49 +58,66 @@
                 <span>{{ error }}</span>
             </div>
             {% endif %}
-            <form method="post" action="/events/{{ event.id }}/join-confirm"{% if error %} onsubmit="return false;"{% endif %}>
+            <form method="post" action="/events/{{ event.id }}/join-confirm">
+                {% include "csrf_field.html" %}
+                {% if not can_view_event and not blocked %}
+                <input type="hidden" name="code" value="{{ event.code }}" />
+                {% endif %}
                 <div class="form-control mb-6">
                     <label class="label">
                         <span class="label-text font-semibold">Choose a Wishlist</span>
                     </label>
                     {% if wishlists %}
                     <div class="space-y-2">
-                        {% for wishlist in wishlists %}
-                        <label class="label cursor-pointer border rounded-lg p-4 hover:bg-base-300">
-                            <span class="label-text">
-                                <div class="font-semibold">{{ wishlist.title }}</div>
-                                <div class="text-sm text-base-content/70">{{ wishlist.content[:100] }}{% if wishlist.content|length > 100 %}...{% endif %}</div>
+                        {% for choice in wishlists %}
+                        <label class="label cursor-pointer gap-3 border rounded-lg p-4 hover:bg-base-300">
+                            <span class="label-text min-w-0">
+                                <span class="block font-semibold">{{ choice.wishlist.title }}</span>
+                                <span class="block text-sm">{{ choice.price }}</span>
+                                {% if choice.best_match %}
+                                <span class="badge badge-success mt-1">Best match</span>
+                                {% endif %}
+                                <span class="block text-sm text-base-content/70 break-words">{{ choice.preview[:100] }}{% if choice.preview|length > 100 %}…{% endif %}</span>
                             </span>
-                            <input type="radio" name="wishlist_id" value="{{ wishlist.id }}" class="radio radio-primary" {% if error %}disabled{% endif %} />
+                            <input type="radio" name="wishlist_id" value="{{ choice.wishlist.id }}" class="radio radio-primary" {% if blocked %}disabled{% endif %} />
                         </label>
                         {% endfor %}
                     </div>
                     {% else %}
-                    <p class="text-base-content/70 mb-4">No wishlists yet. Write a custom one below.</p>
+                    <p class="text-base-content/70 mb-4">No saved wishlists with available items. Write a custom one below.</p>
                     {% endif %}
                 </div>
 
-                <div class="divider">OR</div>
-
                 <div class="form-control mb-4">
+                    {% if wishlists %}
+                    <label class="flex items-center gap-3 cursor-pointer mt-1 mb-2">
+                        <input type="radio" name="wishlist_id" value="" class="radio radio-primary"
+                               {% if blocked %}disabled{% else %}checked{% endif %} />
+                        <span class="label-text font-semibold">Use a custom wishlist</span>
+                    </label>
+                    {% endif %}
                     <label class="label" for="custom_wishlist">
-                        <span class="label-text font-semibold">Write a Custom Wishlist</span>
+                        <span class="label-text font-semibold">Custom wishlist items</span>
                     </label>
                     <textarea
                         id="custom_wishlist"
                         name="custom_wishlist"
                         placeholder="Enter your wishlist items for this event..."
                         class="textarea textarea-bordered h-32"
-                        {% if error %}disabled{% endif %}
+                        {% if blocked %}disabled{% endif %}
                     >{% if current_participant and current_participant.wishlist_text %}{{ current_participant.wishlist_text }}{% endif %}</textarea>
                     <label class="label">
-                        <span class="label-text-alt">This will be saved as a snapshot for this event only</span>
+                        <span class="label-text-alt">A saved wishlist is locked while it’s selected for an active event.</span>
                     </label>
                 </div>
 
                 <div class="card-actions justify-end">
-                    <a href="/events/{{ event.id }}" class="btn btn-ghost">{% if error %}Back to Event{% else %}Cancel{% endif %}</a>
-                    {% if not error %}
+                    {% if can_view_event %}
+                    <a href="/events/{{ event.id }}" class="btn btn-ghost">{% if blocked %}Back to Event{% else %}Cancel{% endif %}</a>
+                    {% else %}
+                    <a href="/dashboard" class="btn btn-ghost">{% if blocked %}Back to Dashboard{% else %}Cancel{% endif %}</a>
+                    {% endif %}
+                    {% if not blocked %}
                     <button type="submit" class="btn btn-primary">{% if current_participant %}Update Wishlist{% else %}Join Event{% endif %}</button>
                     {% endif %}
                 </div>

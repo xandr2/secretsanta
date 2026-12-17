@@ -19,19 +19,18 @@ if ! docker info > /dev/null 2>&1; then
     exit 1
 fi
 
-# Check if image exists locally or if --rebuild flag is provided
+# Always build before pushing, so the pushed image matches the current code
+# (an image left over from an earlier build would otherwise be pushed as-is).
+# Docker's layer cache keeps this fast; --rebuild ignores the cache.
 REBUILD="${2:-}"
-if [ "$REBUILD" = "--rebuild" ] || ! docker images | grep -q "${DOCKER_USERNAME}/${IMAGE_NAME}.*${TAG}"; then
-    if [ "$REBUILD" = "--rebuild" ]; then
-        echo "🔄 Rebuilding image (--rebuild flag detected)..."
-        docker build --no-cache -f Dockerfile.uv -t "${FULL_IMAGE_NAME}" .
-    else
-        echo "⚠️  Image ${FULL_IMAGE_NAME} not found locally"
-        echo "Building image first..."
-        docker build -f Dockerfile.uv -t "${FULL_IMAGE_NAME}" .
-    fi
-    echo ""
+if [ "$REBUILD" = "--rebuild" ]; then
+    echo "🔄 Rebuilding image from scratch (--rebuild flag detected)..."
+    docker build --no-cache -f Dockerfile.uv -t "${FULL_IMAGE_NAME}" .
+else
+    echo "Building image..."
+    docker build -f Dockerfile.uv -t "${FULL_IMAGE_NAME}" .
 fi
+echo ""
 
 # Login to Docker Hub (if not already logged in)
 echo "Checking Docker Hub login status..."

@@ -9,16 +9,18 @@ services:
     container_name: secret_santa_web_dev
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "8001:8001"
     volumes:
-      # Mount app directory for hot-reload during development
+      # Mount code and templates for hot-reload during development
       - ./app:/app/app
+      - ./templates:/app/templates
       - santa_data:/app/data
     env_file:
       - .env
     environment:
       - DATABASE_URL=sqlite+aiosqlite:///./data/santa.db
-    command: ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    # Runs from the image's virtualenv; `uv run` would re-install dev tools on every start
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", "--reload"]
 
 volumes:
   santa_data:

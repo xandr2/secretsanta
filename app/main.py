@@ -4,21 +4,33 @@ This module sets up the FastAPI application with Google OAuth authentication,
 database initialization, and route handlers.
 """
 
+import asyncio
+import warnings
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from authlib.integrations.starlette_client import OAuth
+import authlib.deprecate  # noqa: F401 (installs Authlib's warning filter first)
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.sessions import SessionMiddleware
 
+from app.bot import start_bot, stop_bot
 from app.core.config import settings
+from app.core.security import require_csrf
 from app.database import get_session, init_db
 from app.models import User
 from app.routers import events, profile, wishlists
 from app.utils_templates import get_template_context
+
+# Authlib warns at import that plain httpx is deprecated in favour of httpx2.
+# Nothing to act on yet (python-telegram-bot still needs httpx), so keep it
+# out of the container log. This filter must come after the import of
+# authlib.deprecate above, which would otherwise override it.
+warnings.filterwarnings("ignore", message="The httpx module is deprecated")
+from authlib.integrations.starlette_client import OAuth  # noqa: E402
 
 # Initialize templates
 templates = Jinja2Templates(directory="templates")
@@ -34,8 +46,6 @@ oauth.register(
 )
 
 
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan handler for startup and shutdown.
@@ -46,30 +56,24 @@ async def lifespan(app: FastAPI):
     # Startup: Initialize database
     await init_db()
 
-    # Start Telegram bot
-    from app.bot import start_bot, stop_bot
-
-    import asyncio
-
-    bot_task = None
-    try:
-        bot_task = asyncio.create_task(start_bot())
-    except Exception as e:
-        print(f"Warning: Could not start bot: {e}")
+    # Start the Telegram bot in the background, so a slow or unreachable
+    # Telegram API never delays or blocks the web server.
+    bot_task = asyncio.create_task(start_bot())
 
     yield
 
-    # Shutdown: Stop bot
+    # Shutdown: stop the bot, including one that is still retrying to connect
+    bot_task.cancel()
+    try:
+        await bot_task
+    except asyncio.CancelledError:
+        pass
+    except Exception as e:
+        print(f"Telegram bot task failed ({type(e).__name__}).")
     try:
         await stop_bot()
-        if bot_task:
-            bot_task.cancel()
-            try:
-                await bot_task
-            except asyncio.CancelledError:
-                pass
     except Exception as e:
-        print(f"Error stopping bot: {e}")
+        print(f"Error stopping bot ({type(e).__name__}).")
 
 
 # Create FastAPI app
@@ -90,6 +94,23 @@ if settings.cookie_domain:
     cookie_kwargs["domain"] = settings.cookie_domain
 
 app.add_middleware(SessionMiddleware, **cookie_kwargs)
+
+
+@app.middleware("http")
+async def browser_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if response.headers.get("content-type", "").startswith("text/html"):
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' https: data:; object-src 'none'; "
+            "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        )
+    return response
+
+
+app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # Register routers
 app.include_router(wishlists.router)
@@ -138,6 +159,16 @@ async def root(
     return RedirectResponse(url="/login", status_code=302)
 
 
+@app.get("/health", include_in_schema=False)
+async def health() -> JSONResponse:
+    """Liveness check used by the Docker HEALTHCHECK.
+
+    Returns:
+        JSONResponse: {"status": "ok"} once the server accepts requests
+    """
+    return JSONResponse({"status": "ok"})
+
+
 @app.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
     """Login page route.
@@ -148,7 +179,7 @@ async def login_page(request: Request):
     Returns:
         HTMLResponse: Login page template
     """
-    return templates.TemplateResponse("login.html", get_template_context(request))
+    return templates.TemplateResponse(request, "login.html", get_template_context(request))
 
 
 @app.get("/auth/google")
@@ -194,19 +225,18 @@ async def google_auth_callback(
             import httpx
             access_token = token.get("access_token")
             if not access_token:
-                print(f"No access token in response. Token keys: {list(token.keys())}")
+                print("Google OAuth response is missing its access token.")
                 return RedirectResponse(url="/login?error=auth_failed", status_code=302)
             
             async with httpx.AsyncClient() as client:
                 resp = await client.get(
-                    "https://www.googleapis.com/oauth2/v2/userinfo",
+                    "https://openidconnect.googleapis.com/v1/userinfo",
                     headers={"Authorization": f"Bearer {access_token}"}
                 )
                 if resp.status_code == 200:
                     user_info = resp.json()
                 else:
                     print(f"Failed to fetch user info: Status {resp.status_code}")
-                    print(f"Response: {resp.text}")
                     return RedirectResponse(url="/login?error=auth_failed", status_code=302)
 
         google_id = user_info.get("sub") or user_info.get("id")
@@ -214,8 +244,8 @@ async def google_auth_callback(
         name = user_info.get("name", "")
         avatar = user_info.get("picture")
 
-        if not google_id or not email:
-            print(f"Missing user info: google_id={google_id}, email={email}")
+        if not google_id or not email or user_info.get("email_verified") is not True:
+            print("Google OAuth user info is missing a verified email or user ID.")
             return RedirectResponse(url="/login?error=invalid_user", status_code=302)
 
         # Check if user exists
@@ -246,20 +276,18 @@ async def google_auth_callback(
             await session.commit()
             await session.refresh(user)
 
-        # Set session
+        # Rotate session-specific data on login.
+        request.session.clear()
         request.session["user_id"] = user.id
 
         return RedirectResponse(url="/dashboard", status_code=302)
 
     except Exception as e:
-        # Log error for debugging
-        import traceback
-        print(f"OAuth callback error: {e}")
-        print(traceback.format_exc())
+        print(f"OAuth callback failed ({type(e).__name__}).")
         return RedirectResponse(url="/login?error=auth_failed", status_code=302)
 
 
-@app.get("/logout")
+@app.post("/logout", dependencies=[Depends(require_csrf)])
 async def logout(request: Request):
     """Logout route.
 
@@ -270,7 +298,7 @@ async def logout(request: Request):
         RedirectResponse: Redirect to login
     """
     request.session.clear()
-    return RedirectResponse(url="/login", status_code=302)
+    return RedirectResponse(url="/login", status_code=303)
 
 
 @app.get("/dashboard", response_class=HTMLResponse)
@@ -293,16 +321,18 @@ async def dashboard(
         return RedirectResponse(url="/login", status_code=302)
 
     from sqlalchemy import select
-    from app.models import GlobalWishlist, Event, Participant
+
+    from app.models import Event, GlobalWishlist, Participant
+    from app.services.wishlists import active_wishlist_ids
 
     # Get user's wishlists
     wishlists_result = await session.execute(
-        select(GlobalWishlist)
+        select(GlobalWishlist, GlobalWishlist.id.in_(active_wishlist_ids()).label("locked"))
         .where(GlobalWishlist.user_id == user.id)
         .order_by(GlobalWishlist.created_at.desc())
         .limit(5)
     )
-    wishlists = wishlists_result.scalars().all()
+    wishlists = wishlists_result.all()
 
     # Get events created by user
     events_created_result = await session.execute(
@@ -330,7 +360,7 @@ async def dashboard(
         events_joined = events_joined_result.scalars().all()
 
     return templates.TemplateResponse(
-        "dashboard.html",
+        request, "dashboard.html",
         get_template_context(
             request,
             user=user,

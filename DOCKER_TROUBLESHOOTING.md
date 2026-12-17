@@ -140,7 +140,7 @@ The build scripts have been updated to support `--no-cache`:
 ./build-docker.sh Dockerfile.uv secret-santa:latest --no-cache
 
 # 3. Test locally
-docker run --rm -p 8000:8000 secret-santa:latest
+docker run --rm -p 8001:8001 secret-santa:latest
 
 # 4. Verify code is updated
 docker run --rm secret-santa:latest cat app/main.py | grep "your new code"

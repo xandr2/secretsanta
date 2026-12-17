@@ -7,8 +7,17 @@ This module provides shared fixtures for all tests including:
 - Mock OAuth
 """
 
-import asyncio
+import os
 from typing import AsyncGenerator
+
+# Set before the app is imported: never let tests start the real Telegram bot
+# or touch the real database, even when .env holds production values.
+os.environ["TELEGRAM_BOT_TOKEN"] = ""
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
+os.environ["SECRET_KEY"] = "test-secret-key"
+os.environ["COOKIE_SECURE"] = "false"
+os.environ["COOKIE_DOMAIN"] = ""
+os.environ["COOKIE_SAME_SITE"] = "lax"
 
 import pytest
 import pytest_asyncio
@@ -102,6 +111,23 @@ async def test_user(db_session: AsyncSession) -> User:
 
 
 @pytest_asyncio.fixture
+async def other_user(db_session: AsyncSession) -> User:
+    """Create a second user who is not the test user.
+
+    Args:
+        db_session: Test database session
+
+    Returns:
+        User: Another user instance
+    """
+    user = User(google_id="other_google_id", email="other@example.com", name="Other User")
+    db_session.add(user)
+    await db_session.commit()
+    await db_session.refresh(user)
+    return user
+
+
+@pytest_asyncio.fixture
 async def authenticated_client(client: TestClient, test_user: User, db_session: AsyncSession) -> TestClient:
     """Create an authenticated test client.
 
@@ -113,10 +139,11 @@ async def authenticated_client(client: TestClient, test_user: User, db_session: 
     Returns:
         TestClient: Authenticated test client
     """
-    from tests.auth_helpers import setup_auth_override, teardown_auth_override
+    from tests.auth_helpers import enable_csrf, setup_auth_override, teardown_auth_override
     
     # Set up authentication override
     setup_auth_override(app, test_user)
+    enable_csrf(client)
     
     yield client
     

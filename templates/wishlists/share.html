@@ -16,23 +16,16 @@
                     <p>Shared by: <strong>{{ owner.name }}</strong></p>
                 </div>
 
-                <div class="prose max-w-none">
-                    {% if wishlist.content %}
-                    <div class="bg-base-200 p-4 rounded-lg">
-                        {% if formatted_content['is_list'] %}
-                        <ol class="list-decimal list-inside space-y-2 ml-4">
-                            {% for item in formatted_content['items'] %}
-                            <li class="text-base-content">{{ item }}</li>
-                            {% endfor %}
-                        </ol>
-                        {% else %}
-                        <div class="whitespace-pre-wrap text-base-content">{{ wishlist.content }}</div>
-                        {% endif %}
-                    </div>
-                    {% else %}
-                    <p class="text-base-content/70 italic">No content available.</p>
-                    {% endif %}
-                </div>
+                <p class="text-sm text-base-content/70">{{ price }}</p>
+                {% if items %}
+                <ul class="list-disc list-inside space-y-2 bg-base-200 p-4 rounded-lg">
+                    {% for item in items %}
+                    <li class="break-words">{{ item }}</li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="text-base-content/70">No items available.</p>
+                {% endif %}
 
                 <div class="card-actions justify-end mt-6">
                     <a href="/login" class="btn btn-primary">Sign in to create your own wishlist</a>

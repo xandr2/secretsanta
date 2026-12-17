@@ -1,0 +1,35 @@
+<div class="form-control mb-4">
+    <label class="label" for="title">
+        <span class="label-text font-semibold">Title</span>
+    </label>
+    <input type="text" id="title" name="title" value="{{ form.title }}"
+           placeholder="e.g., Books and games" class="input input-bordered w-full" required />
+</div>
+
+<fieldset class="mb-4" aria-describedby="price-help">
+    <legend class="label-text font-semibold mb-1">Price range (optional)</legend>
+    <div class="grid gap-3 sm:grid-cols-2">
+        <label class="form-control">
+            <span class="label-text mb-1">Minimum ($)</span>
+            <input type="number" name="price_min" value="{{ form.price_min }}"
+                   min="0" max="9999999.99" step="0.01" placeholder="0.00"
+                   class="input input-bordered w-full" />
+        </label>
+        <label class="form-control">
+            <span class="label-text mb-1">Maximum ($)</span>
+            <input type="number" name="price_max" value="{{ form.price_max }}"
+                   min="0" max="9999999.99" step="0.01" placeholder="0.00"
+                   class="input input-bordered w-full" />
+        </label>
+    </div>
+    <p id="price-help" class="label-text-alt mt-2">Enter one amount for a fixed price, or leave both fields blank for no price.</p>
+</fieldset>
+
+<div class="form-control mb-4">
+    <label class="label" for="content">
+        <span class="label-text font-semibold">Items</span>
+    </label>
+    <textarea id="content" name="content" placeholder="Enter one wishlist item per line"
+              class="textarea textarea-bordered h-32" aria-describedby="items-help">{{ form.content }}</textarea>
+    <p id="items-help" class="label-text-alt mt-2">Use one line for each item you want to check off.</p>
+</div>

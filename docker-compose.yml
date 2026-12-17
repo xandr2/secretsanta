@@ -8,7 +8,7 @@ services:
     container_name: secret_santa_web
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "8001:8001"
     volumes:
       # Mount data directory for persistence
       - santa_data:/app/data
@@ -18,12 +18,7 @@ services:
       - DATABASE_URL=sqlite+aiosqlite:///./data/santa.db
       # LOG_LEVEL can be set via .env file (default: info)
       # Set LOG_LEVEL=error to disable access logs in production
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/login')"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s
+    # Health check: built into the image (GET /health on $PORT)
 
 volumes:
   santa_data:

@@ -18,6 +18,7 @@ async def test_complete_wishlist_workflow(
     response = authenticated_client.post(
         "/wishlists/create",
         data={"title": "My Wishlist", "content": "1. Item 1\n2. Item 2"},
+        follow_redirects=False,
     )
     assert response.status_code == 302
 
@@ -51,6 +52,7 @@ async def test_complete_event_workflow(
             "budget": "50",
             "target_count": "3",
         },
+        follow_redirects=False,
     )
     assert response.status_code == 302
 
@@ -112,6 +114,7 @@ async def test_event_join_workflow(
     response = authenticated_client.post(
         f"/events/{event.id}/join-confirm",
         data={"wishlist_id": str(wishlist.id)},
+        follow_redirects=False,
     )
     # Should redirect to event detail
     assert response.status_code == 302

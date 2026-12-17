@@ -1,51 +1,54 @@
-# Dockerfile using uv for faster installs
+# Dockerfile using uv for fast, reproducible installs from uv.lock
 FROM python:3.11-slim
 
-WORKDIR /app
+# uv is only used while building the image
+COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /usr/local/bin/uv
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_NO_CACHE=1 \
+    UV_PYTHON_DOWNLOADS=never
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
 
-# Install uv
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+# Install dependencies first, so this layer is cached until they change.
+# README.md is needed because pyproject.toml references it.
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --locked --no-dev --no-install-project
 
-# Copy dependency files first (for better layer caching)
-# Note: README.md is needed because pyproject.toml references it
-COPY pyproject.toml README.md ./
+# Copy application code and install the project itself
+COPY app ./app
+COPY templates ./templates
+COPY static ./static
+RUN uv sync --locked --no-dev
 
-# Copy lockfile if it exists (for reproducible builds)
-# Note: Since uv.lock exists in the repo, this will work
-# If lockfile doesn't exist, remove this line and uv will resolve deps
-COPY uv.lock ./
-
-# Install dependencies using uv (production only, no dev dependencies)
-# Using --frozen for reproducible builds with lockfile
-RUN uv sync --frozen --no-dev
-
-# Copy application code
-COPY . .
+# Run straight from the virtualenv. Don't use `uv run` here: it re-syncs the
+# environment on every container start, downloading the dev dependencies, so
+# without fast internet the server never starts and the health check fails
+# with "Connection refused".
+ENV PATH="/app/.venv/bin:$PATH" \
+    UV_NO_SYNC=1
+# UV_NO_SYNC: a deployment that still overrides the command with the old
+# `uv run uvicorn ...` (e.g. a container copied in Portainer) then runs the
+# installed app instead of downloading packages first.
 
 # Create data directory (will be mounted as volume in production)
 RUN mkdir -p /app/data
 
-# Expose port
-EXPOSE 8000
+# Port the app listens on (override with -e PORT=...; keep the ports mapping in sync)
+ENV PORT=8001
+EXPOSE 8001
 
 # Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/login')" || exit 1
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:${PORT:-8001}/health', timeout=5)" || exit 1
 
 # Run application
-# FastAPI lifespan will handle bot initialization
+# `exec` makes uvicorn PID 1, so `docker stop` shuts the app and the Telegram
+# bot down cleanly instead of killing them after 10 seconds. The full path
+# keeps working when a copied container config carries an old PATH.
 # LOG_LEVEL environment variable controls logging (default: info)
 # Set LOG_LEVEL=error to disable access logs in production
-CMD ["sh", "-c", "uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --log-level ${LOG_LEVEL:-info}"]
-
+CMD ["sh", "-c", "exec /app/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8001} --log-level ${LOG_LEVEL:-info}"]

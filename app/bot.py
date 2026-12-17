@@ -4,29 +4,44 @@ This module handles Telegram bot functionality including:
 - User linking via /start command
 - Event notifications
 - Interactive event listing
+
+Messages are sent with HTML formatting and every user-supplied value (names,
+titles, wishlists) is escaped, so characters such as "_" or "*" in a wishlist
+link can't break message parsing and make Telegram reject the message.
 """
 
 import asyncio
+from html import escape
 from typing import Optional
+from uuid import uuid4
 
 from sqlalchemy import select
+from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.ext import Application, CallbackContext, CommandHandler, CallbackQueryHandler
+from telegram.constants import ChatType, ParseMode
+from telegram.error import InvalidToken
+from telegram.ext import Application, CallbackContext, CallbackQueryHandler, CommandHandler
 
 from app.core.config import settings
 from app.database import AsyncSessionLocal
-from app.models import Event, Participant, User
+from app.models import Event, EventStatus, Participant, User
 
-
-# Global bot application instance
+# Global bot application instance; set only once the bot is running.
 bot_application: Optional[Application] = None
 
+# Seconds to wait between attempts to reach Telegram during startup.
+RETRY_DELAYS = (5, 15, 30, 60, 120, 300)
 
-async def get_db_session():
-    """Get database session for bot operations."""
-    async with AsyncSessionLocal() as session:
-        yield session
+# Telegram rejects messages over 4096 characters; leave room for the rest of the text.
+MAX_WISHLIST_CHARS = 3500
+
+
+async def _get_linked_user(session: AsyncSession, chat_id: int) -> Optional[User]:
+    """Return the user linked to a Telegram chat, if any."""
+    result = await session.execute(select(User).where(User.telegram_chat_id == chat_id))
+    # A chat can be linked to more than one account; pick one rather than fail.
+    return result.scalars().first()
 
 
 async def start_command(update: Update, context: CallbackContext) -> None:
@@ -36,10 +51,9 @@ async def start_command(update: Update, context: CallbackContext) -> None:
         update: Telegram update object
         context: Callback context
     """
-    if not update.message:
+    if not update.message or update.message.chat.type != ChatType.PRIVATE:
         return
 
-    user_id = update.message.from_user.id
     chat_id = update.message.chat_id
     text = update.message.text
 
@@ -50,35 +64,31 @@ async def start_command(update: Update, context: CallbackContext) -> None:
 
     async with AsyncSessionLocal() as session:
         if token:
-            # Link user account
-            result = await session.execute(
-                select(User).where(User.connect_token == token)
+            # Claim and rotate the token in one write so concurrent requests cannot reuse it.
+            name = await session.scalar(
+                sql_update(User)
+                .where(User.connect_token == token)
+                .values(telegram_chat_id=chat_id, connect_token=str(uuid4()))
+                .returning(User.name)
             )
-            user = result.scalar_one_or_none()
+            await session.commit()
 
-            if user:
-                user.telegram_chat_id = chat_id
-                session.add(user)
-                await session.commit()
+            if name is not None:
                 await update.message.reply_text(
-                    f"✅ Successfully linked! Welcome, {user.name}.\n\n"
+                    f"✅ Successfully linked! Welcome, {name}.\n\n"
                     "Use /myevents to see your events."
                 )
             else:
                 await update.message.reply_text(
-                    "❌ Invalid token. Please use the link from your profile page."
+                    "❌ Invalid or already used link. Please use the link from your profile page."
                 )
         else:
             # Check if already linked
-            result = await session.execute(
-                select(User).where(User.telegram_chat_id == chat_id)
-            )
-            user = result.scalar_one_or_none()
+            user = await _get_linked_user(session, chat_id)
 
             if user:
                 await update.message.reply_text(
-                    f"Welcome back, {user.name}!\n\n"
-                    "Use /myevents to see your events."
+                    f"Welcome back, {user.name}!\n\nUse /myevents to see your events."
                 )
             else:
                 await update.message.reply_text(
@@ -95,17 +105,14 @@ async def myevents_command(update: Update, context: CallbackContext) -> None:
         update: Telegram update object
         context: Callback context
     """
-    if not update.message:
+    if not update.message or update.message.chat.type != ChatType.PRIVATE:
         return
 
     chat_id = update.message.chat_id
 
     async with AsyncSessionLocal() as session:
         # Find user by telegram_chat_id
-        result = await session.execute(
-            select(User).where(User.telegram_chat_id == chat_id)
-        )
-        user = result.scalar_one_or_none()
+        user = await _get_linked_user(session, chat_id)
 
         if not user:
             await update.message.reply_text(
@@ -129,12 +136,13 @@ async def myevents_command(update: Update, context: CallbackContext) -> None:
         # Create inline keyboard with event buttons
         keyboard = []
         for participant, event in events_data:
-            keyboard.append([
-                InlineKeyboardButton(
-                    f"{event.title} ({event.status})",
-                    callback_data=f"event_{event.id}"
-                )
-            ])
+            keyboard.append(
+                [
+                    InlineKeyboardButton(
+                        f"{event.title} ({event.status})", callback_data=f"event_{event.id}"
+                    )
+                ]
+            )
 
         reply_markup = InlineKeyboardMarkup(keyboard)
         await update.message.reply_text(
@@ -156,20 +164,39 @@ async def event_callback(update: Update, context: CallbackContext) -> None:
 
     await query.answer()
 
-    event_id = int(query.data.split("_")[1])
+    try:
+        event_id = int(query.data.split("_", 1)[1])
+    except (AttributeError, IndexError, ValueError):
+        return
     chat_id = query.message.chat_id if query.message else None
 
     if not chat_id:
         return
 
     async with AsyncSessionLocal() as session:
-        # Get event with participants
-        result = await session.execute(
-            select(Event).where(Event.id == event_id)
-        )
+        user = await _get_linked_user(session, chat_id)
+        if not user:
+            await query.edit_message_text(
+                "❌ Account not linked. Please use /start with your token first."
+            )
+            return
+
+        # Get event
+        result = await session.execute(select(Event).where(Event.id == event_id))
         event = result.scalar_one_or_none()
 
-        if not event:
+        # Callback data can be forged, so only show events the user belongs to.
+        participant = None
+        if event:
+            participant_result = await session.execute(
+                select(Participant).where(
+                    Participant.event_id == event.id,
+                    Participant.user_id == user.id,
+                )
+            )
+            participant = participant_result.scalar_one_or_none()
+
+        if not event or (not participant and event.creator_id != user.id):
             await query.edit_message_text("❌ Event not found.")
             return
 
@@ -182,44 +209,29 @@ async def event_callback(update: Update, context: CallbackContext) -> None:
         )
         participants_data = participants_result.all()
 
-        # Get current user
-        user_result = await session.execute(
-            select(User).where(User.telegram_chat_id == chat_id)
-        )
-        user = user_result.scalar_one_or_none()
-
         # Build message
-        message = f"🎅 *{event.title}*\n\n"
+        message = f"🎅 <b>{escape(event.title)}</b>\n\n"
         message += f"Status: {event.status}\n"
         message += f"Budget: ${event.budget:.2f}\n"
         message += f"Participants: {len(participants_data)}/{event.target_count}\n\n"
 
         if participants_data:
-            message += "*Participants:*\n"
-            for participant, p_user in participants_data:
-                marker = "👤" if user and p_user.id == user.id else "•"
-                message += f"{marker} {p_user.name}\n"
+            message += "<b>Participants:</b>\n"
+            for _, p_user in participants_data:
+                marker = "👤" if p_user.id == user.id else "•"
+                message += f"{marker} {escape(p_user.name)}\n"
 
         # Show santa target if matched
-        if user and event.status == "MATCHED":
-            participant_result = await session.execute(
-                select(Participant).where(
-                    Participant.event_id == event.id,
-                    Participant.user_id == user.id,
-                )
+        if event.status == EventStatus.MATCHED and participant and participant.santa_for_user_id:
+            target_result = await session.execute(
+                select(User).where(User.id == participant.santa_for_user_id)
             )
-            participant = participant_result.scalar_one_or_none()
+            target = target_result.scalar_one_or_none()
 
-            if participant and participant.santa_for_user_id:
-                target_result = await session.execute(
-                    select(User).where(User.id == participant.santa_for_user_id)
-                )
-                target = target_result.scalar_one_or_none()
+            if target:
+                message += f"\n🎁 <b>Your Santa Target:</b> {escape(target.name)}"
 
-                if target:
-                    message += f"\n🎁 *Your Santa Target:* {target.name}"
-
-        await query.edit_message_text(message, parse_mode="Markdown")
+        await query.edit_message_text(message, parse_mode=ParseMode.HTML)
 
 
 async def send_event_notification(
@@ -236,17 +248,13 @@ async def send_event_notification(
         notification_type: Type of notification ("join" or "leave")
         participant_name: Name of the participant who joined/left
     """
-    global bot_application
-
     if not bot_application:
         print("Bot not initialized. Skipping notifications.")
         return
 
     # Get event with creator
     result = await session.execute(
-        select(Event, User)
-        .join(User, Event.creator_id == User.id)
-        .where(Event.id == event_id)
+        select(Event, User).join(User, Event.creator_id == User.id).where(Event.id == event_id)
     )
     row = result.first()
 
@@ -256,7 +264,8 @@ async def send_event_notification(
     event, creator = row
 
     # Check if creator has Telegram linked
-    if not creator.telegram_chat_id:
+    # Older links might point at a group. Private Telegram chat IDs are positive.
+    if (creator.telegram_chat_id or 0) <= 0:
         return
 
     # Get current participant count
@@ -276,9 +285,9 @@ async def send_event_notification(
         return
 
     message = (
-        f"{emoji} *Event Update*\n\n"
-        f"*{participant_name}* {action} your event:\n"
-        f"*{event.title}*\n\n"
+        f"{emoji} <b>Event Update</b>\n\n"
+        f"<b>{escape(participant_name)}</b> {action} your event:\n"
+        f"<b>{escape(event.title)}</b>\n\n"
         f"Participants: {participant_count}/{event.target_count}"
     )
 
@@ -286,11 +295,33 @@ async def send_event_notification(
         await bot_application.bot.send_message(
             chat_id=creator.telegram_chat_id,
             text=message,
-            parse_mode="Markdown",
+            parse_mode=ParseMode.HTML,
         )
     except Exception as e:
         # Log error but don't fail
-        print(f"Error sending event notification to {creator.telegram_chat_id}: {e}")
+        print(f"Error sending event notification ({type(e).__name__}).")
+
+
+def format_match_message(target_name: str, wishlist_text: str) -> str:
+    """Build the HTML match notification for a Santa.
+
+    Args:
+        target_name: Name of the person the Santa gives a gift to
+        wishlist_text: That person's wishlist for the event
+
+    Returns:
+        str: Message text, safe to send with HTML parse mode
+    """
+    if len(wishlist_text) > MAX_WISHLIST_CHARS:
+        wishlist_text = (
+            wishlist_text[:MAX_WISHLIST_CHARS].rstrip()
+            + "\n… (shortened; see the full wishlist on the event page)"
+        )
+    return (
+        f"🎅 <b>Match Alert!</b>\n\n"
+        f"You are the Santa for <b>{escape(target_name)}</b>!\n\n"
+        f"<b>Their Wishlist:</b>\n{escape(wishlist_text)}"
+    )
 
 
 async def send_match_notifications(event_id: int, session: AsyncSession) -> None:
@@ -300,8 +331,6 @@ async def send_match_notifications(event_id: int, session: AsyncSession) -> None
         event_id: Event ID
         session: Database session
     """
-    global bot_application
-
     if not bot_application:
         print("Bot not initialized. Skipping notifications.")
         return
@@ -324,12 +353,10 @@ async def send_match_notifications(event_id: int, session: AsyncSession) -> None
             continue
 
         # Get user
-        user_result = await session.execute(
-            select(User).where(User.id == participant.user_id)
-        )
+        user_result = await session.execute(select(User).where(User.id == participant.user_id))
         user = user_result.scalar_one_or_none()
 
-        if not user or not user.telegram_chat_id:
+        if not user or (user.telegram_chat_id or 0) <= 0:
             continue
 
         # Get target user
@@ -350,73 +377,109 @@ async def send_match_notifications(event_id: int, session: AsyncSession) -> None
         )
         target_participant = target_participant_result.scalar_one_or_none()
 
-        wishlist_text = target_participant.wishlist_text if target_participant else "No wishlist provided."
-
-        message = (
-            f"🎅 *Match Alert!*\n\n"
-            f"You are the Santa for *{target.name}*!\n\n"
-            f"*Their Wishlist:*\n{wishlist_text}"
+        wishlist_text = (
+            target_participant.wishlist_text
+            if target_participant and target_participant.wishlist_text
+            else "No wishlist provided."
         )
 
         try:
             await bot_application.bot.send_message(
                 chat_id=user.telegram_chat_id,
-                text=message,
-                parse_mode="Markdown",
+                text=format_match_message(target.name, wishlist_text),
+                parse_mode=ParseMode.HTML,
             )
         except Exception as e:
             # Log error in production
-            print(f"Error sending notification to {user.telegram_chat_id}: {e}")
+            print(f"Error sending match notification ({type(e).__name__}).")
 
 
-async def init_bot() -> Optional[Application]:
-    """Initialize and start the Telegram bot.
+def build_application(token: str) -> Application:
+    """Create the bot application and register its handlers.
+
+    Args:
+        token: Telegram bot token
 
     Returns:
-        Optional[Application]: Bot application instance or None if token not set
+        Application: Bot application, not yet connected to Telegram
     """
-    if not settings.telegram_bot_token:
-        print("Warning: TELEGRAM_BOT_TOKEN not set. Bot will not start.")
-        return None
+    application = Application.builder().token(token).build()
+    application.add_handler(CommandHandler("start", start_command))
+    application.add_handler(CommandHandler("myevents", myevents_command))
+    application.add_handler(CallbackQueryHandler(event_callback, pattern="^event_"))
+    return application
 
-    try:
-        application = Application.builder().token(settings.telegram_bot_token).build()
 
-        # Add handlers
-        application.add_handler(CommandHandler("start", start_command))
-        application.add_handler(CommandHandler("myevents", myevents_command))
-        application.add_handler(CallbackQueryHandler(event_callback, pattern="^event_"))
-
-        return application
-    except Exception as e:
-        print(f"Error initializing bot: {e}")
-        return None
+async def _shutdown_application(application: Application) -> None:
+    """Stop and release a bot application in whatever state it is in."""
+    if application.updater and application.updater.running:
+        await application.updater.stop()
+    if application.running:
+        await application.stop()
+    await application.shutdown()
 
 
 async def start_bot() -> None:
-    """Start the bot in the background."""
+    """Connect the bot to Telegram and start polling.
+
+    Runs as a background task. If Telegram can't be reached (for example the
+    network is not up yet after a reboot), it keeps retrying with a growing
+    delay instead of giving up, and the web app keeps working meanwhile.
+    """
     global bot_application
 
     if not settings.telegram_bot_token:
         print("Telegram bot token not configured. Bot disabled.")
         return
 
-    bot_application = await init_bot()
-    if bot_application:
-        await bot_application.initialize()
-        await bot_application.start()
-        if bot_application.updater:
-            await bot_application.updater.start_polling()
-        print("Telegram bot started successfully.")
+    try:
+        application = build_application(settings.telegram_bot_token)
+    except Exception as e:
+        print(f"Error initializing Telegram bot ({type(e).__name__}).")
+        return
+
+    attempt = 0
+    try:
+        while True:
+            try:
+                # Each step can be retried: completed steps are skipped.
+                await application.initialize()
+                if not application.running:
+                    await application.start()
+                if application.updater and not application.updater.running:
+                    await application.updater.start_polling()
+            except InvalidToken:
+                # Don't print the exception: its message contains the token.
+                print("Error: Telegram rejected TELEGRAM_BOT_TOKEN. Bot disabled.")
+                await _shutdown_application(application)
+                return
+            except Exception as e:
+                delay = RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
+                attempt += 1
+                print(
+                    f"Could not start Telegram bot ({type(e).__name__}). "
+                    f"Retrying in {delay}s."
+                )
+                await asyncio.sleep(delay)
+                continue
+
+            bot_application = application
+            print("Telegram bot started successfully.")
+            return
+    except asyncio.CancelledError:
+        # App is shutting down before the bot finished starting.
+        try:
+            await _shutdown_application(application)
+        except Exception:
+            pass
+        raise
 
 
 async def stop_bot() -> None:
     """Stop the bot."""
     global bot_application
 
-    if bot_application:
-        await bot_application.updater.stop()
-        await bot_application.stop()
-        await bot_application.shutdown()
-        bot_application = None
-
+    application = bot_application
+    bot_application = None
+    if application:
+        await _shutdown_application(application)
