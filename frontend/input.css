@@ -1,3 +1,74 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer components {
+    .app-width {
+        @apply mx-auto w-full max-w-6xl px-4 sm:px-7;
+    }
+
+    .page-main {
+        @apply app-width py-7 sm:py-11;
+    }
+
+    .page-title {
+        @apply break-words font-display text-4xl font-normal leading-tight text-primary sm:text-5xl;
+    }
+
+    .section-title {
+        @apply font-display text-2xl text-primary sm:text-3xl;
+    }
+
+    .surface {
+        @apply rounded-box border border-base-300 bg-base-100;
+    }
+
+    .empty-state {
+        @apply rounded-xl border border-dashed border-base-300 px-4 py-7 text-center text-sm text-base-content/75;
+    }
+
+    .section-header {
+        @apply mb-4 flex flex-wrap items-center justify-between gap-3;
+    }
+
+    .section-link {
+        @apply inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-base-content/80 hover:bg-base-200 hover:text-primary;
+    }
+
+    .section-link[aria-current="page"] {
+        @apply bg-primary/10 text-primary;
+    }
+
+    .account-trigger {
+        @apply flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-full bg-primary/10 font-semibold text-primary;
+    }
+
+    .account-trigger:focus-visible {
+        @apply outline outline-2 outline-offset-2 outline-primary;
+    }
+
+    .account-trigger::-webkit-details-marker {
+        display: none;
+    }
+
+    .login-shell {
+        @apply grid w-full overflow-hidden rounded-box border border-base-300 bg-base-100 md:grid-cols-[0.9fr_1.1fr];
+    }
+
+    .login-art {
+        @apply h-full w-full object-cover;
+        aspect-ratio: 4 / 3;
+    }
+
+    .meta-label {
+        @apply text-xs font-semibold uppercase tracking-wider text-base-content/70;
+    }
+
+    .wishlist-option {
+        @apply relative flex cursor-pointer items-start gap-3 rounded-xl border border-base-300 p-4 hover:border-primary/50;
+    }
+
+    .wishlist-option:has(:checked) {
+        @apply border-primary bg-primary/5 ring-1 ring-primary;
+    }
+}

@@ -78,10 +78,15 @@ def test_responsive_design(page: Page, base_url: str):
     # Test mobile viewport
     page.set_viewport_size({"width": 375, "height": 667})
     expect(page.locator("text=Sign in with Google")).to_be_visible()
+    illustration = page.locator('img[src="/static/login-illustration.jpg"]')
+    expect(illustration).to_be_visible()
+    assert illustration.evaluate("(image) => image.complete && image.naturalWidth > 0")
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
 
     # Test desktop viewport
     page.set_viewport_size({"width": 1920, "height": 1080})
     expect(page.locator("text=Sign in with Google")).to_be_visible()
+    expect(illustration).to_be_visible()
 
 
 @pytest.mark.browser

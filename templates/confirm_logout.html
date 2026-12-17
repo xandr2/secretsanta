@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block title %}Log out - Secret Santa{% endblock %}
+
+{% block content %}
+<main class="mx-auto max-w-md px-4 py-12">
+    <div class="card bg-base-200 shadow-lg">
+        <div class="card-body">
+            <h1 class="card-title">Log out of Secret Santa?</h1>
+            <form method="post" action="/logout" class="card-actions mt-4 justify-end">
+                {% include "csrf_field.html" %}
+                <a href="/dashboard" class="btn btn-ghost">Cancel</a>
+                <button type="submit" class="btn btn-primary">Logout</button>
+            </form>
+        </div>
+    </div>
+</main>
+{% endblock %}

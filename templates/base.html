@@ -1,29 +1,21 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="winter">
+<html lang="en" data-theme="evergreen">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Secret Santa{% endblock %}</title>
-    
-    <link rel="stylesheet" href="/static/app.css" />
+    <link rel="stylesheet" href="/static/app.css?v={{ version }}" />
     <script src="/static/app.js" defer></script>
-
     {% block extra_head %}{% endblock %}
 </head>
-<body>
-    <div class="min-h-screen bg-base-100">
-        {% block content %}{% endblock %}
-    </div>
-    
+<body class="flex min-h-screen flex-col bg-base-200 text-base-content antialiased">
+    {% if user %}{% include "app_nav.html" %}{% endif %}
+    {% block content %}{% endblock %}
     {% block extra_scripts %}{% endblock %}
-    
     {% if version %}
-    <footer class="footer footer-center p-4 bg-base-200 text-base-content text-sm">
-        <div>
-            <p>Secret Santa v{{ version }}</p>
-        </div>
+    <footer class="app-width mt-auto py-5 text-right text-xs text-base-content/65">
+        Secret Santa v{{ version }}
     </footer>
     {% endif %}
 </body>
 </html>
-

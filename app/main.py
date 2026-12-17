@@ -19,7 +19,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.bot import start_bot, stop_bot
 from app.core.config import settings
-from app.core.security import require_csrf
+from app.core.security import check_csrf, session_csrf_token
 from app.database import get_session, init_db
 from app.models import User
 from app.routers import events, profile, wishlists
@@ -279,6 +279,7 @@ async def google_auth_callback(
         # Rotate session-specific data on login.
         request.session.clear()
         request.session["user_id"] = user.id
+        session_csrf_token(request)
 
         return RedirectResponse(url="/dashboard", status_code=302)
 
@@ -287,16 +288,24 @@ async def google_auth_callback(
         return RedirectResponse(url="/login?error=auth_failed", status_code=302)
 
 
-@app.post("/logout", dependencies=[Depends(require_csrf)])
-async def logout(request: Request):
-    """Logout route.
+@app.get("/logout", response_class=HTMLResponse)
+async def confirm_logout(request: Request):
+    """Recover from older logout links or a tab with a stale token."""
+    if not request.session.get("user_id"):
+        return RedirectResponse(url="/login", status_code=303)
+    return templates.TemplateResponse(
+        request,
+        "confirm_logout.html",
+        get_template_context(request, csrf_token=session_csrf_token(request)),
+    )
 
-    Args:
-        request: FastAPI request object
 
-    Returns:
-        RedirectResponse: Redirect to login
-    """
+@app.post("/logout")
+async def logout(request: Request, csrf_valid: bool = Depends(check_csrf)):
+    if not request.session.get("user_id"):
+        return RedirectResponse(url="/login", status_code=303)
+    if not csrf_valid:
+        return RedirectResponse(url="/logout", status_code=303)
     request.session.clear()
     return RedirectResponse(url="/login", status_code=303)
 
@@ -323,7 +332,7 @@ async def dashboard(
     from sqlalchemy import select
 
     from app.models import Event, GlobalWishlist, Participant
-    from app.services.wishlists import active_wishlist_ids
+    from app.services.wishlists import active_wishlist_ids, price_label
 
     # Get user's wishlists
     wishlists_result = await session.execute(
@@ -365,6 +374,7 @@ async def dashboard(
             request,
             user=user,
             wishlists=wishlists,
+            wishlist_price=price_label,
             events_created=events_created,
             events_joined=events_joined,
         ),

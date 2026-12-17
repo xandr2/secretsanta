@@ -1,0 +1,31 @@
+{% set path = request.url.path %}
+<header class="relative z-10 border-b border-base-300 bg-base-100">
+    <div class="app-width grid grid-cols-[1fr_auto] items-center gap-x-4 sm:grid-cols-[auto_1fr_auto] sm:gap-x-7">
+        <a href="/dashboard" class="row-start-1 inline-flex min-h-16 items-center justify-self-start font-display text-2xl tracking-tight text-primary">
+            Secret Santa
+        </a>
+        <nav aria-label="Main navigation" class="col-span-2 row-start-2 flex gap-1 border-t border-base-300 py-1 sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:border-t-0">
+            <a href="/dashboard" class="section-link" {% if path == '/dashboard' %}aria-current="page"{% endif %}>Dashboard</a>
+            <a href="/wishlists/" class="section-link" {% if path.startswith('/wishlists') %}aria-current="page"{% endif %}>Wishlists</a>
+            <a href="/dashboard#events" class="section-link" {% if path.startswith('/events') %}aria-current="page"{% endif %}>Events</a>
+        </nav>
+        <details class="relative col-start-2 row-start-1 justify-self-end sm:col-start-3">
+            <summary class="account-trigger" aria-label="Account">
+                {% if user.avatar %}
+                <img src="{{ user.avatar }}" alt="" class="h-full w-full rounded-full object-cover"
+                     referrerpolicy="no-referrer" crossorigin="anonymous" />
+                {% else %}
+                <span aria-hidden="true">{{ user.name[:1].upper() or 'S' }}</span>
+                {% endif %}
+            </summary>
+            <div class="surface absolute right-0 top-full mt-2 w-56 p-3 shadow-lg">
+                <p class="break-words px-3 text-sm font-semibold">{{ user.name }}</p>
+                <p class="break-words px-3 pb-2 text-sm text-base-content/70">{{ user.email }}</p>
+                <ul class="border-t border-base-300 pt-2">
+                    <li><a class="section-link w-full" href="/profile/connect-telegram">Telegram</a></li>
+                    {% include "logout.html" %}
+                </ul>
+            </div>
+        </details>
+    </div>
+</header>

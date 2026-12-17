@@ -5,15 +5,15 @@ from types import SimpleNamespace
 import pytest
 
 from app import main
+from app.__version__ import __version__
 from app.models import Event
 from app.routers import events
-from tests.auth_helpers import log_in
+from tests.auth_helpers import log_in, read_csrf_token
 
 
 @pytest.mark.parametrize(
     "path",
     [
-        "/logout",
         "/events/create",
         "/events/join",
         "/events/17/join-confirm",
@@ -34,10 +34,21 @@ async def test_state_changing_forms_reject_forged_token(authenticated_client, pa
 async def test_form_token_is_bound_to_the_session(client, test_user, other_user):
     log_in(client, test_user)
     token = client.headers.pop("x-csrf-token")
-    assert client.post("/logout", follow_redirects=False).status_code == 403
+    response = client.post("/logout", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/logout"
+    assert client.get("/dashboard", follow_redirects=False).status_code == 200
+
     log_in(client, other_user)
     del client.headers["x-csrf-token"]
-    assert client.post("/logout", data={"csrf_token": token}).status_code == 403
+    confirmation = client.post("/logout", data={"csrf_token": token})
+    assert confirmation.url.path == "/logout"
+    assert "Log out of Secret Santa?" in confirmation.text
+    assert client.get("/dashboard", follow_redirects=False).status_code == 200
+
+    response = client.post("/logout", data={"csrf_token": read_csrf_token(confirmation)})
+    assert response.url.path == "/login"
+    assert client.get("/dashboard").url.path == "/login"
 
 
 async def test_html_uses_same_origin_assets_and_security_headers(authenticated_client):
@@ -47,7 +58,7 @@ async def test_html_uses_same_origin_assets_and_security_headers(authenticated_c
     assert response.headers["Referrer-Policy"] == "no-referrer"
     assert "default-src 'self'" in response.headers["Content-Security-Policy"]
     assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
-    assert 'href="/static/app.css"' in response.text
+    assert f'href="/static/app.css?v={__version__}"' in response.text
     assert 'src="/static/app.js"' in response.text
     assert "cdn.tailwindcss.com" not in response.text
     for path, content_type in (("/static/app.css", "text/css"), ("/static/app.js", "javascript")):

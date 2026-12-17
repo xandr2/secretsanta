@@ -113,7 +113,7 @@ async def test_share_wishlist_public(client: TestClient, db_session, test_user: 
     response = client.get(f"/wishlists/share/{wishlist.share_uuid}")
     assert response.status_code == 200
     assert "Shared Wishlist" in response.text
-    assert "Shared by:" in response.text
+    assert "Shared by" in response.text
     assert test_user.name in response.text
 
 

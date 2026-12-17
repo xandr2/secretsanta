@@ -3,7 +3,7 @@
 import secrets
 from typing import Annotated
 
-from fastapi import Form, Header, HTTPException, Request
+from fastapi import Depends, Form, Header, HTTPException, Request
 
 
 def session_csrf_token(request: Request) -> str:
@@ -14,16 +14,18 @@ def session_csrf_token(request: Request) -> str:
     return token
 
 
-async def require_csrf(
+async def check_csrf(
     request: Request,
     csrf_token: Annotated[str | None, Form()] = None,
     x_csrf_token: Annotated[str | None, Header()] = None,
-) -> None:
+) -> bool:
     expected = request.session.get("csrf_token")
     supplied = csrf_token if csrf_token is not None else x_csrf_token
-    if (
-        not expected
-        or not supplied
-        or not secrets.compare_digest(expected.encode(), supplied.encode())
-    ):
+    return bool(
+        expected and supplied and secrets.compare_digest(expected.encode(), supplied.encode())
+    )
+
+
+async def require_csrf(csrf_valid: Annotated[bool, Depends(check_csrf)]) -> None:
+    if not csrf_valid:
         raise HTTPException(status_code=403, detail="Refresh the page and try again.")
