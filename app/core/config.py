@@ -4,10 +4,12 @@ This module handles loading configuration from environment variables
 for Google OAuth, database, and other application settings.
 """
 
-import os
+import secrets
+import sys
 from typing import Optional
 
-from pydantic_settings import BaseSettings
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -21,11 +23,20 @@ class Settings(BaseSettings):
         telegram_bot_token: Telegram bot token (optional)
     """
 
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        # Unrelated variables in .env must not stop the app from starting.
+        extra="ignore",
+    )
+
     database_url: str = "sqlite+aiosqlite:///./data/santa.db"
     google_client_id: Optional[str] = None
     google_client_secret: Optional[str] = None
     google_redirect_uri: Optional[str] = None  # Optional: override auto-detected redirect URI
-    secret_key: str = os.urandom(32).hex()
+    # Random fallback; set SECRET_KEY so sessions survive restarts.
+    secret_key: str = Field(default_factory=lambda: secrets.token_hex(32))
     telegram_bot_token: Optional[str] = None
     telegram_bot_username: Optional[str] = None
     # Cookie settings for session middleware
@@ -34,14 +45,13 @@ class Settings(BaseSettings):
     cookie_domain: Optional[str] = None  # Optional: set cookie domain (e.g., ".xandr2.com")
     log_level: str = "info"  # Log level for uvicorn: "critical", "error", "warning", "info", "debug", "trace"
 
-    class Config:
-        """Pydantic config."""
-
-        env_file = ".env"
-        env_file_encoding = "utf-8"
-        case_sensitive = False
-
 
 # Global settings instance
 settings = Settings()
 
+if "secret_key" not in settings.model_fields_set:
+    print(
+        "Warning: SECRET_KEY is not set. Using a random key, so all users are "
+        "logged out whenever the app restarts.",
+        file=sys.stderr,
+    )

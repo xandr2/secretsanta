@@ -7,16 +7,26 @@ This module defines all database models using SQLModel, including:
 - Participant: Users participating in events
 """
 
-from datetime import datetime
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Optional
 from uuid import uuid4
 
+from sqlalchemy import JSON
 from sqlmodel import Field, Relationship, SQLModel
 
 
-class EventStatus(str, Enum):
-    """Event status enumeration."""
+def utcnow() -> datetime:
+    """Return the current time as a timezone-aware UTC datetime."""
+    return datetime.now(UTC)
+
+
+class EventStatus(StrEnum):
+    """Event status enumeration.
+
+    StrEnum renders as its value ("OPEN"), not "EventStatus.OPEN", in
+    templates and messages.
+    """
 
     OPEN = "OPEN"
     MATCHED = "MATCHED"
@@ -43,7 +53,7 @@ class User(SQLModel, table=True):
     avatar: Optional[str] = None
     telegram_chat_id: Optional[int] = Field(default=None, index=True)
     connect_token: str = Field(default_factory=lambda: str(uuid4()), unique=True, index=True)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utcnow)
 
     # Relationships
     wishlists: list["GlobalWishlist"] = Relationship(back_populates="user")
@@ -70,8 +80,11 @@ class GlobalWishlist(SQLModel, table=True):
     user_id: int = Field(foreign_key="user.id")
     title: str
     content: str = ""
+    price_min_cents: int | None = None
+    price_max_cents: int | None = None
+    completed_lines: list[int] = Field(default_factory=list, sa_type=JSON)
     share_uuid: str = Field(default_factory=lambda: str(uuid4()), unique=True, index=True)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utcnow)
 
     # Relationships
     user: User = Relationship(back_populates="wishlists")
@@ -100,7 +113,7 @@ class Event(SQLModel, table=True):
     target_count: int
     status: EventStatus = Field(default=EventStatus.OPEN)
     creator_id: int = Field(foreign_key="user.id")
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utcnow)
 
     # Relationships
     creator: User = Relationship(back_populates="events_created")
@@ -123,8 +136,9 @@ class Participant(SQLModel, table=True):
     user_id: int = Field(foreign_key="user.id")
     event_id: int = Field(foreign_key="event.id")
     wishlist_text: str = ""
+    wishlist_id: int | None = Field(default=None, foreign_key="globalwishlist.id", index=True)
     santa_for_user_id: Optional[int] = Field(default=None, foreign_key="user.id")
-    joined_at: datetime = Field(default_factory=datetime.utcnow)
+    joined_at: datetime = Field(default_factory=utcnow)
 
     # Relationships
     user: User = Relationship(

@@ -1,7 +1,7 @@
 # Python
-__pycache__/
-*.py[cod]
-*$py.class
+**/__pycache__/
+**/*.py[cod]
+**/*$py.class
 *.so
 .Python
 env/
@@ -54,8 +54,12 @@ Thumbs.db
 
 # Docker
 Dockerfile*
-docker-compose.yml
+docker-compose*.yml
 .dockerignore
+
+# Helper scripts and notes
+*.sh
+to-do.txt
 
 # CI/CD
 .github/

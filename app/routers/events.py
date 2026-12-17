@@ -1,31 +1,46 @@
 """Routes for Event management.
 
 This module handles creating events, joining events, and viewing event details.
+
+Access rule: an event's page and wishlist form are open to its creator and its
+participants. Anyone else must know the invite code to join, so event IDs in
+URLs can't be used to browse or join other people's events.
 """
 
-from typing import List, Optional
+import math
+import secrets
+from decimal import Decimal
+from typing import Optional
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
 from app.models import Event, EventStatus, GlobalWishlist, Participant, User
+from app.services.matching import check_and_trigger_matching, get_event_for_update
+from app.services.wishlists import (
+    budget_distance,
+    get_owned_wishlist,
+    pending_content,
+    price_bounds,
+    price_label,
+)
 from app.utils import generate_invite_code
 from app.utils_templates import get_template_context
 
 router = APIRouter(prefix="/events", tags=["events"])
 templates = Jinja2Templates(directory="templates")
 
+MATCHED_EVENT_ERROR = (
+    "Unfortunately, this event is already finished and matching has been completed."
+)
 
-async def get_current_user(
-    request: Request, session: AsyncSession = Depends(get_session)
-):
+
+async def get_current_user(request: Request, session: AsyncSession = Depends(get_session)):
     """Get current authenticated user from session."""
-    from sqlalchemy import select
-
     user_id = request.session.get("user_id")
     if not user_id:
         return None
@@ -34,10 +49,55 @@ async def get_current_user(
     return result.scalar_one_or_none()
 
 
+def normalize_code(code: Optional[str]) -> str:
+    """Normalize a typed or pasted invite code (spaces, lower case)."""
+    return (code or "").strip().upper()
+
+
+def code_matches(event: Event, code: Optional[str]) -> bool:
+    """Check whether the given invite code is the event's code."""
+    return secrets.compare_digest(normalize_code(code).encode(), event.code.encode())
+
+
+def can_access_event(
+    event: Event, user: User, participant: Optional[Participant], code: Optional[str] = None
+) -> bool:
+    """Creators and participants can always open an event; others need its code."""
+    return event.creator_id == user.id or participant is not None or code_matches(event, code)
+
+
+async def get_participant(
+    session: AsyncSession, event_id: int, user_id: int
+) -> Optional[Participant]:
+    """Get a user's participant record for an event, if they joined it."""
+    result = await session.execute(
+        select(Participant).where(Participant.event_id == event_id, Participant.user_id == user_id)
+    )
+    return result.scalar_one_or_none()
+
+
+async def get_wishlist_choices(session: AsyncSession, user_id: int, budget: float) -> list[dict]:
+    """Rank selectable wishlists by distance to the event budget."""
+    result = await session.scalars(
+        select(GlobalWishlist)
+        .where(GlobalWishlist.user_id == user_id)
+        .order_by(GlobalWishlist.created_at.desc(), GlobalWishlist.id.desc())
+    )
+    choices = [
+        {"wishlist": wishlist, "preview": content, "price": price_label(wishlist)}
+        for wishlist in result
+        if (content := pending_content(wishlist))
+    ]
+    if budget > 0:
+        budget_cents = Decimal(str(budget)) * 100
+        choices.sort(key=lambda choice: budget_distance(choice["wishlist"], budget_cents))
+        if choices and price_bounds(choices[0]["wishlist"]) is not None:
+            choices[0]["best_match"] = True
+    return choices
+
+
 @router.get("/create", response_class=HTMLResponse)
-async def create_event_form(
-    request: Request, user: Optional[User] = Depends(get_current_user)
-):
+async def create_event_form(request: Request, user: Optional[User] = Depends(get_current_user)):
     """Show create event form.
 
     Args:
@@ -51,7 +111,7 @@ async def create_event_form(
         return RedirectResponse(url="/login", status_code=302)
 
     return templates.TemplateResponse(
-        "events/create.html", get_template_context(request, user=user)
+        request, "events/create.html", get_template_context(request, user=user)
     )
 
 
@@ -60,7 +120,7 @@ async def create_event(
     request: Request,
     title: str = Form(...),
     description: str = Form(""),
-    budget: float = Form(...),
+    budget: float = Form(0),
     target_count: int = Form(...),
     user: Optional[User] = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
@@ -81,6 +141,23 @@ async def create_event(
     """
     if not user:
         return RedirectResponse(url="/login", status_code=302)
+
+    # The form checks these too, but the server must not trust the browser.
+    title = title.strip()
+    error = None
+    if not title:
+        error = "Please enter a title."
+    elif not math.isfinite(budget) or budget < 0:
+        error = "Budget must be a number of 0 or more."
+    elif target_count < 2:
+        error = "An event needs at least 2 participants."
+    if error:
+        return templates.TemplateResponse(
+            request,
+            "events/create.html",
+            get_template_context(request, user=user, error=error),
+            status_code=400,
+        )
 
     # Generate unique invite code
     code = generate_invite_code()
@@ -129,30 +206,21 @@ async def join_event_form(
 
     # If code is provided, check if event exists and is matched
     if code:
-        result = await session.execute(select(Event).where(Event.code == code.upper()))
+        result = await session.execute(select(Event).where(Event.code == normalize_code(code)))
         event = result.scalar_one_or_none()
-        
+
         if event and event.status == EventStatus.MATCHED:
-            # Check if user is already a participant
-            participant_result = await session.execute(
-                select(Participant).where(
-                    Participant.event_id == event.id, Participant.user_id == user.id
-                )
-            )
-            participant = participant_result.scalar_one_or_none()
-            if participant:
-                # User is already a participant, redirect to event page to show their match
+            # Participants are sent to the event page to see their match
+            if await get_participant(session, event.id, user.id):
                 return RedirectResponse(url=f"/events/{event.id}", status_code=302)
-            else:
-                # User is not a participant, show error on join page
-                error_msg = "Unfortunately, this event is already finished and matching has been completed."
-                return templates.TemplateResponse(
-                    "events/join.html",
-                    get_template_context(request, user=user, code=code, error=error_msg),
-                )
+            return templates.TemplateResponse(
+                request,
+                "events/join.html",
+                get_template_context(request, user=user, code=code, error=MATCHED_EVENT_ERROR),
+            )
 
     return templates.TemplateResponse(
-        "events/join.html", get_template_context(request, user=user, code=code)
+        request, "events/join.html", get_template_context(request, user=user, code=code)
     )
 
 
@@ -178,45 +246,42 @@ async def join_event(
         return RedirectResponse(url="/login", status_code=302)
 
     # Find event by code
-    result = await session.execute(select(Event).where(Event.code == code.upper()))
+    code = normalize_code(code)
+    result = await session.execute(select(Event).where(Event.code == code))
     event = result.scalar_one_or_none()
 
     if not event:
         return templates.TemplateResponse(
+            request,
             "events/join.html",
-            get_template_context(request, user=user, error="Invalid event code"),
+            get_template_context(request, user=user, code=code, error="Invalid event code"),
         )
+
+    current_participant = await get_participant(session, event.id, user.id)
 
     # Check if event is already matched
     if event.status == EventStatus.MATCHED:
-        participant_result = await session.execute(
-            select(Participant).where(
-                Participant.event_id == event.id, Participant.user_id == user.id
-            )
-        )
-        participant = participant_result.scalar_one_or_none()
-        if participant:
-            # User is already a participant, redirect to event page to show their match
+        # Participants are sent to the event page to see their match
+        if current_participant:
             return RedirectResponse(url=f"/events/{event.id}", status_code=302)
-        else:
-            # User is not a participant, show error on join page
-            error_msg = "Unfortunately, this event is already finished and matching has been completed."
-            return templates.TemplateResponse(
-                "events/join.html",
-                get_template_context(request, user=user, error=error_msg),
-            )
+        return templates.TemplateResponse(
+            request,
+            "events/join.html",
+            get_template_context(request, user=user, code=code, error=MATCHED_EVENT_ERROR),
+        )
 
-    # Get user's wishlists
-    wishlists_result = await session.execute(
-        select(GlobalWishlist)
-        .where(GlobalWishlist.user_id == user.id)
-        .order_by(GlobalWishlist.created_at.desc())
-    )
-    wishlists = wishlists_result.scalars().all()
+    wishlists = await get_wishlist_choices(session, user.id, event.budget)
 
     return templates.TemplateResponse(
+        request,
         "events/select_wishlist.html",
-        get_template_context(request, user=user, event=event, wishlists=wishlists),
+        get_template_context(
+            request,
+            user=user,
+            event=event,
+            wishlists=wishlists,
+            current_participant=current_participant,
+        ),
     )
 
 
@@ -224,6 +289,7 @@ async def join_event(
 async def select_wishlist_for_event(
     request: Request,
     event_id: int,
+    code: Optional[str] = None,
     user: Optional[User] = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -232,6 +298,7 @@ async def select_wishlist_for_event(
     Args:
         request: FastAPI request object
         event_id: Event ID
+        code: Invite code, needed by users who are not in the event yet
         user: Current authenticated user
         session: Database session
 
@@ -248,56 +315,32 @@ async def select_wishlist_for_event(
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
 
+    current_participant = await get_participant(session, event.id, user.id)
+    if not can_access_event(event, user, current_participant, code):
+        return RedirectResponse(url="/events/join", status_code=302)
+
+    wishlists = await get_wishlist_choices(session, user.id, event.budget)
+
     # Check if event is already matched
     if event.status == EventStatus.MATCHED:
-        participant_result = await session.execute(
-            select(Participant).where(
-                Participant.event_id == event.id, Participant.user_id == user.id
-            )
-        )
-        participant = participant_result.scalar_one_or_none()
-        if participant:
-            # User is already a participant, redirect to event page to show their match
+        # Participants are sent to the event page to see their match
+        if current_participant:
             return RedirectResponse(url=f"/events/{event.id}", status_code=302)
-        else:
-            # User is not a participant, show error on select wishlist page
-            error_msg = "Unfortunately, this event is already finished and matching has been completed."
-            # Get user's wishlists for the template
-            wishlists_result = await session.execute(
-                select(GlobalWishlist)
-                .where(GlobalWishlist.user_id == user.id)
-                .order_by(GlobalWishlist.created_at.desc())
-            )
-            wishlists = wishlists_result.scalars().all()
-            return templates.TemplateResponse(
-                "events/select_wishlist.html",
-                get_template_context(
-                    request,
-                    user=user,
-                    event=event,
-                    wishlists=wishlists,
-                    current_participant=None,
-                    error=error_msg,
-                ),
-            )
-
-    # Get user's wishlists
-    wishlists_result = await session.execute(
-        select(GlobalWishlist)
-        .where(GlobalWishlist.user_id == user.id)
-        .order_by(GlobalWishlist.created_at.desc())
-    )
-    wishlists = wishlists_result.scalars().all()
-
-    # Get current participant if exists
-    participant_result = await session.execute(
-        select(Participant).where(
-            Participant.event_id == event.id, Participant.user_id == user.id
+        return templates.TemplateResponse(
+            request,
+            "events/select_wishlist.html",
+            get_template_context(
+                request,
+                user=user,
+                event=event,
+                wishlists=wishlists,
+                current_participant=None,
+                error=MATCHED_EVENT_ERROR,
+            ),
         )
-    )
-    current_participant = participant_result.scalar_one_or_none()
 
     return templates.TemplateResponse(
+        request,
         "events/select_wishlist.html",
         get_template_context(
             request,
@@ -315,6 +358,7 @@ async def join_event_confirm(
     event_id: int,
     wishlist_id: Optional[int] = Form(None),
     custom_wishlist: Optional[str] = Form(None),
+    code: Optional[str] = Form(None),
     user: Optional[User] = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -325,6 +369,7 @@ async def join_event_confirm(
         event_id: Event ID
         wishlist_id: Selected wishlist ID (optional)
         custom_wishlist: Custom wishlist text (optional)
+        code: Invite code, needed by users who are not in the event yet
         user: Current authenticated user
         session: Database session
 
@@ -334,97 +379,83 @@ async def join_event_confirm(
     if not user:
         return RedirectResponse(url="/login", status_code=302)
 
-    # Get event
-    result = await session.execute(select(Event).where(Event.id == event_id))
-    event = result.scalar_one_or_none()
+    event = await get_event_for_update(event_id, session)
 
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
 
+    existing_participant = await get_participant(session, event.id, user.id)
+    if not can_access_event(event, user, existing_participant, code):
+        return RedirectResponse(url="/events/join", status_code=302)
+
     # Check if event is already matched
     if event.status == EventStatus.MATCHED:
-        participant_result = await session.execute(
-            select(Participant).where(
-                Participant.event_id == event.id, Participant.user_id == user.id
-            )
-        )
-        participant = participant_result.scalar_one_or_none()
-        if participant:
-            # User is already a participant, redirect to event page to show their match
+        # Participants are sent to the event page to see their match
+        if existing_participant:
             return RedirectResponse(url=f"/events/{event.id}", status_code=302)
-        else:
-            # User is not a participant, show error on select wishlist page
-            error_msg = "Unfortunately, this event is already finished and matching has been completed."
-            # Get user's wishlists for the template
-            wishlists_result = await session.execute(
-                select(GlobalWishlist)
-                .where(GlobalWishlist.user_id == user.id)
-                .order_by(GlobalWishlist.created_at.desc())
-            )
-            wishlists = wishlists_result.scalars().all()
-            return templates.TemplateResponse(
-                "events/select_wishlist.html",
-                get_template_context(
-                    request,
-                    user=user,
-                    event=event,
-                    wishlists=wishlists,
-                    current_participant=None,
-                    error=error_msg,
-                ),
-            )
-
-    # Determine wishlist text
-    wishlist_text = ""
-    if wishlist_id:
-        wishlist_result = await session.execute(
-            select(GlobalWishlist).where(
-                GlobalWishlist.id == wishlist_id, GlobalWishlist.user_id == user.id
-            )
-        )
-        wishlist = wishlist_result.scalar_one_or_none()
-        if wishlist:
-            wishlist_text = wishlist.content
-    elif custom_wishlist:
-        wishlist_text = custom_wishlist
-
-    # Validate wishlist is not empty
-    if not wishlist_text or not wishlist_text.strip():
-        wishlists_result = await session.execute(
-            select(GlobalWishlist)
-            .where(GlobalWishlist.user_id == user.id)
-            .order_by(GlobalWishlist.created_at.desc())
-        )
-        wishlists = wishlists_result.scalars().all()
+        wishlists = await get_wishlist_choices(session, user.id, event.budget)
         return templates.TemplateResponse(
+            request,
             "events/select_wishlist.html",
             get_template_context(
                 request,
                 user=user,
                 event=event,
                 wishlists=wishlists,
-                error="Please provide a wishlist. You cannot join without a wishlist.",
+                current_participant=None,
+                error=MATCHED_EVENT_ERROR,
             ),
         )
 
-    # Check if already joined (for OPEN events, allow updating wishlist)
-    participant_result = await session.execute(
-        select(Participant).where(
-            Participant.event_id == event.id, Participant.user_id == user.id
+    # Determine wishlist text
+    wishlist_text = ""
+    selected_wishlist_id = None
+    if wishlist_id is not None:
+        wishlist = await get_owned_wishlist(session, wishlist_id, user.id, for_update=True)
+        if wishlist:
+            wishlist_text = pending_content(wishlist)
+            selected_wishlist_id = wishlist.id
+    elif custom_wishlist:
+        wishlist_text = custom_wishlist
+
+    error = None
+    if not wishlist_text.strip():
+        error = "Please provide a wishlist. You cannot join without a wishlist."
+    elif not existing_participant:
+        count = await session.scalar(
+            select(func.count()).select_from(Participant).where(Participant.event_id == event.id)
         )
-    )
-    existing_participant = participant_result.scalar_one_or_none()
+        if count >= event.target_count:
+            error = "This event is full."
+
+    if error:
+        wishlists = await get_wishlist_choices(session, user.id, event.budget)
+        return templates.TemplateResponse(
+            request,
+            "events/select_wishlist.html",
+            get_template_context(
+                request,
+                user=user,
+                event=event,
+                wishlists=wishlists,
+                current_participant=existing_participant,
+                error=error,
+                retry=True,
+            ),
+        )
 
     if existing_participant:
         # Update existing participant's wishlist
         existing_participant.wishlist_text = wishlist_text.strip()
+        existing_participant.wishlist_id = selected_wishlist_id
         session.add(existing_participant)
         await session.commit()
         # Don't send join notification if already a participant
     else:
         # Create new participant
         participant = Participant(
-            user_id=user.id, event_id=event.id, wishlist_text=wishlist_text.strip()
+            user_id=user.id, event_id=event.id, wishlist_text=wishlist_text.strip(),
+            wishlist_id=selected_wishlist_id,
         )
         session.add(participant)
         await session.commit()
@@ -432,6 +463,7 @@ async def join_event_confirm(
         # Send notification to event creator
         try:
             from app.bot import send_event_notification
+
             await send_event_notification(
                 event_id=event.id,
                 session=session,
@@ -442,14 +474,7 @@ async def join_event_confirm(
             # Log error but don't fail the join
             print(f"Error sending join notification: {e}")
 
-    # Check and trigger matching (only if event is OPEN)
-    if event.status == EventStatus.OPEN:
-        from app.services.matching import check_and_trigger_matching
-        await check_and_trigger_matching(event.id, session)
-
-    # Check and trigger matching
-    from app.services.matching import check_and_trigger_matching
-
+    # Check and trigger matching (does nothing unless the event is OPEN and full)
     await check_and_trigger_matching(event.id, session)
 
     return RedirectResponse(url=f"/events/{event.id}", status_code=302)
@@ -473,11 +498,12 @@ async def event_detail(
     Returns:
         HTMLResponse: Event detail page
     """
+    if not user:
+        return RedirectResponse(url="/login", status_code=302)
+
     # Get event with creator
     result = await session.execute(
-        select(Event, User)
-        .join(User, Event.creator_id == User.id)
-        .where(Event.id == event_id)
+        select(Event, User).join(User, Event.creator_id == User.id).where(Event.id == event_id)
     )
     row = result.first()
 
@@ -485,6 +511,13 @@ async def event_detail(
         raise HTTPException(status_code=404, detail="Event not found")
 
     event, creator = row
+
+    # Get current user's participant record if exists
+    current_participant = await get_participant(session, event.id, user.id)
+
+    # The page shows the invite code, so only the creator and participants see it.
+    if not can_access_event(event, user, current_participant):
+        return RedirectResponse(url="/events/join", status_code=302)
 
     # Get participants with user info
     participants_result = await session.execute(
@@ -495,61 +528,33 @@ async def event_detail(
     )
     participants_data = participants_result.all()
 
-    # Get current user's participant record if exists
-    current_participant = None
+    # If matched, get santa target and their wishlist
     santa_target = None
-    if user:
-        participant_result = await session.execute(
-            select(Participant).where(
-                Participant.event_id == event.id, Participant.user_id == user.id
-            )
+    santa_target_wishlist = None
+    if current_participant and current_participant.santa_for_user_id:
+        target_result = await session.execute(
+            select(User).where(User.id == current_participant.santa_for_user_id)
         )
-        current_participant = participant_result.scalar_one_or_none()
+        santa_target = target_result.scalar_one_or_none()
 
-        # If matched, get santa target
-        if current_participant and current_participant.santa_for_user_id:
-            target_result = await session.execute(
-                select(User).where(User.id == current_participant.santa_for_user_id)
-            )
-            santa_target = target_result.scalar_one_or_none()
+        if santa_target:
+            target_participant = await get_participant(session, event.id, santa_target.id)
+            if target_participant:
+                santa_target_wishlist = target_participant.wishlist_text
 
-            # Get target's participant record to show their wishlist
-            if santa_target:
-                target_participant_result = await session.execute(
-                    select(Participant).where(
-                        Participant.event_id == event.id,
-                        Participant.user_id == santa_target.id,
-                    )
-                )
-                target_participant = target_participant_result.scalar_one_or_none()
-                if target_participant:
-                    santa_target_wishlist = target_participant.wishlist_text
-                else:
-                    santa_target_wishlist = None
-            else:
-                santa_target_wishlist = None
-        else:
-            santa_target_wishlist = None
-    else:
-        santa_target_wishlist = None
-
-    participants = [
-        {"participant": p, "user": u} for p, u in participants_data
-    ]
+    participants = [{"participant": p, "user": u} for p, u in participants_data]
 
     # Check if user is the creator
-    is_creator = user and user.id == creator.id
+    is_creator = user.id == creator.id
 
     # Generate join link with code
     join_link = f"{request.url.scheme}://{request.url.netloc}/events/join?code={event.code}"
 
     # Get error message from query parameters if present
     error = request.query_params.get("error")
-    # FastAPI automatically decodes URL-encoded query parameters
-    if error:
-        error = str(error)
 
     return templates.TemplateResponse(
+        request,
         "events/detail.html",
         get_template_context(
             request,
@@ -588,9 +593,7 @@ async def unjoin_event(
     if not user:
         return RedirectResponse(url="/login", status_code=302)
 
-    # Get event
-    result = await session.execute(select(Event).where(Event.id == event_id))
-    event = result.scalar_one_or_none()
+    event = await get_event_for_update(event_id, session)
 
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
@@ -602,12 +605,7 @@ async def unjoin_event(
         )
 
     # Find participant
-    participant_result = await session.execute(
-        select(Participant).where(
-            Participant.event_id == event.id, Participant.user_id == user.id
-        )
-    )
-    participant = participant_result.scalar_one_or_none()
+    participant = await get_participant(session, event.id, user.id)
 
     if not participant:
         return RedirectResponse(url=f"/events/{event.id}", status_code=302)
@@ -619,6 +617,7 @@ async def unjoin_event(
     # Send notification to event creator
     try:
         from app.bot import send_event_notification
+
         await send_event_notification(
             event_id=event.id,
             session=session,
@@ -629,7 +628,10 @@ async def unjoin_event(
         # Log error but don't fail the unjoin
         print(f"Error sending leave notification: {e}")
 
-    return RedirectResponse(url=f"/events/{event.id}", status_code=302)
+    # After leaving, only the creator can still open the event page
+    if event.creator_id == user.id:
+        return RedirectResponse(url=f"/events/{event.id}", status_code=302)
+    return RedirectResponse(url="/dashboard", status_code=302)
 
 
 @router.post("/{event_id}/delete", response_class=HTMLResponse)
@@ -653,9 +655,7 @@ async def delete_event(
     if not user:
         return RedirectResponse(url="/login", status_code=302)
 
-    # Get event
-    result = await session.execute(select(Event).where(Event.id == event_id))
-    event = result.scalar_one_or_none()
+    event = await get_event_for_update(event_id, session)
 
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
@@ -677,4 +677,3 @@ async def delete_event(
     await session.commit()
 
     return RedirectResponse(url="/dashboard", status_code=302)
-

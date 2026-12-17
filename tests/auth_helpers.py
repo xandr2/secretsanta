@@ -57,3 +57,34 @@ def teardown_auth_override(app: FastAPI):
         if override in app.dependency_overrides:
             del app.dependency_overrides[override]
 
+
+def make_session_cookie(user_id: int) -> str:
+    """Build a signed session cookie, as the app sets after Google login.
+
+    Args:
+        user_id: ID of the user to log in as
+
+    Returns:
+        str: Value for the "session" cookie
+    """
+    import json
+    from base64 import b64encode
+
+    from itsdangerous import TimestampSigner
+
+    from app.core.config import settings
+
+    data = b64encode(json.dumps({"user_id": user_id}).encode("utf-8"))
+    return TimestampSigner(str(settings.secret_key)).sign(data).decode("utf-8")
+
+
+def log_in(client, user: User) -> None:
+    """Log a TestClient in as the given user with a real session cookie.
+
+    Args:
+        client: Test client
+        user: User to log in as
+    """
+    # The test client stores cookies from "testserver" under this domain, so
+    # the app's own Set-Cookie (e.g. on logout) replaces this one.
+    client.cookies.set("session", make_session_cookie(user.id), domain="testserver.local")

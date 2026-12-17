@@ -134,3 +134,8 @@ async def test_wishlist_formatting(authenticated_client: TestClient, db_session,
     assert formatted["is_list"] is False
     assert formatted["items"] == [content]
 
+    # Numbers of two or more digits are stripped too
+    content = "\n".join(f"{i}. item {i}" for i in range(1, 12))
+    formatted = format_wishlist_content(content)
+    assert formatted["is_list"] is True
+    assert formatted["items"] == [f"item {i}" for i in range(1, 12)]

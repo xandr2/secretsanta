@@ -4,21 +4,31 @@ This module sets up the FastAPI application with Google OAuth authentication,
 database initialization, and route handlers.
 """
 
+import asyncio
+import warnings
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from authlib.integrations.starlette_client import OAuth
+import authlib.deprecate  # noqa: F401 (installs Authlib's warning filter first)
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.sessions import SessionMiddleware
 
+from app.bot import start_bot, stop_bot
 from app.core.config import settings
 from app.database import get_session, init_db
 from app.models import User
 from app.routers import events, profile, wishlists
 from app.utils_templates import get_template_context
+
+# Authlib warns at import that plain httpx is deprecated in favour of httpx2.
+# Nothing to act on yet (python-telegram-bot still needs httpx), so keep it
+# out of the container log. This filter must come after the import of
+# authlib.deprecate above, which would otherwise override it.
+warnings.filterwarnings("ignore", message="The httpx module is deprecated")
+from authlib.integrations.starlette_client import OAuth  # noqa: E402
 
 # Initialize templates
 templates = Jinja2Templates(directory="templates")
@@ -34,8 +44,6 @@ oauth.register(
 )
 
 
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan handler for startup and shutdown.
@@ -46,28 +54,22 @@ async def lifespan(app: FastAPI):
     # Startup: Initialize database
     await init_db()
 
-    # Start Telegram bot
-    from app.bot import start_bot, stop_bot
-
-    import asyncio
-
-    bot_task = None
-    try:
-        bot_task = asyncio.create_task(start_bot())
-    except Exception as e:
-        print(f"Warning: Could not start bot: {e}")
+    # Start the Telegram bot in the background, so a slow or unreachable
+    # Telegram API never delays or blocks the web server.
+    bot_task = asyncio.create_task(start_bot())
 
     yield
 
-    # Shutdown: Stop bot
+    # Shutdown: stop the bot, including one that is still retrying to connect
+    bot_task.cancel()
+    try:
+        await bot_task
+    except asyncio.CancelledError:
+        pass
+    except Exception as e:
+        print(f"Telegram bot task failed: {e}")
     try:
         await stop_bot()
-        if bot_task:
-            bot_task.cancel()
-            try:
-                await bot_task
-            except asyncio.CancelledError:
-                pass
     except Exception as e:
         print(f"Error stopping bot: {e}")
 
@@ -138,6 +140,16 @@ async def root(
     return RedirectResponse(url="/login", status_code=302)
 
 
+@app.get("/health", include_in_schema=False)
+async def health() -> JSONResponse:
+    """Liveness check used by the Docker HEALTHCHECK.
+
+    Returns:
+        JSONResponse: {"status": "ok"} once the server accepts requests
+    """
+    return JSONResponse({"status": "ok"})
+
+
 @app.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
     """Login page route.
@@ -148,7 +160,7 @@ async def login_page(request: Request):
     Returns:
         HTMLResponse: Login page template
     """
-    return templates.TemplateResponse("login.html", get_template_context(request))
+    return templates.TemplateResponse(request, "login.html", get_template_context(request))
 
 
 @app.get("/auth/google")
@@ -293,16 +305,18 @@ async def dashboard(
         return RedirectResponse(url="/login", status_code=302)
 
     from sqlalchemy import select
-    from app.models import GlobalWishlist, Event, Participant
+
+    from app.models import Event, GlobalWishlist, Participant
+    from app.services.wishlists import active_wishlist_ids
 
     # Get user's wishlists
     wishlists_result = await session.execute(
-        select(GlobalWishlist)
+        select(GlobalWishlist, GlobalWishlist.id.in_(active_wishlist_ids()).label("locked"))
         .where(GlobalWishlist.user_id == user.id)
         .order_by(GlobalWishlist.created_at.desc())
         .limit(5)
     )
-    wishlists = wishlists_result.scalars().all()
+    wishlists = wishlists_result.all()
 
     # Get events created by user
     events_created_result = await session.execute(
@@ -330,7 +344,7 @@ async def dashboard(
         events_joined = events_joined_result.scalars().all()
 
     return templates.TemplateResponse(
-        "dashboard.html",
+        request, "dashboard.html",
         get_template_context(
             request,
             user=user,

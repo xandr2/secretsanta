@@ -13,7 +13,7 @@ build/
 
 # uv
 .uv/
-uv.lock
+# uv.lock is committed: Dockerfile.uv needs it for reproducible builds
 
 # Environment variables (CRITICAL)
 .env

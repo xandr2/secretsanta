@@ -8,8 +8,9 @@ BASE_URL="http://localhost:${PORT}"
 
 echo "🚀 Starting test server on port ${PORT}..."
 
-# Start server in background
-uv run uvicorn app.main:app --port ${PORT} --log-level warning > /tmp/test_server.log 2>&1 &
+# Start server in background (with the Telegram bot disabled, so tests never
+# poll the real bot from .env)
+TELEGRAM_BOT_TOKEN= uv run uvicorn app.main:app --port ${PORT} --log-level warning > /tmp/test_server.log 2>&1 &
 SERVER_PID=$!
 
 # Wait for server to be ready

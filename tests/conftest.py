@@ -7,8 +7,14 @@ This module provides shared fixtures for all tests including:
 - Mock OAuth
 """
 
-import asyncio
+import os
 from typing import AsyncGenerator
+
+# Set before the app is imported: never let tests start the real Telegram bot
+# or touch the real database, even when .env holds production values.
+os.environ["TELEGRAM_BOT_TOKEN"] = ""
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
+os.environ["SECRET_KEY"] = "test-secret-key"
 
 import pytest
 import pytest_asyncio
@@ -95,6 +101,23 @@ async def test_user(db_session: AsyncSession) -> User:
         name="Test User",
         avatar="https://example.com/avatar.jpg",
     )
+    db_session.add(user)
+    await db_session.commit()
+    await db_session.refresh(user)
+    return user
+
+
+@pytest_asyncio.fixture
+async def other_user(db_session: AsyncSession) -> User:
+    """Create a second user who is not the test user.
+
+    Args:
+        db_session: Test database session
+
+    Returns:
+        User: Another user instance
+    """
+    user = User(google_id="other_google_id", email="other@example.com", name="Other User")
     db_session.add(user)
     await db_session.commit()
     await db_session.refresh(user)

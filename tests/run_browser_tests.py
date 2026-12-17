@@ -5,6 +5,7 @@ This script starts the FastAPI server and runs browser tests against it.
 """
 
 import asyncio
+import os
 import subprocess
 import sys
 import time
@@ -19,6 +20,8 @@ def start_server():
     env = os.environ.copy()
     env["DATABASE_URL"] = "sqlite+aiosqlite:///./data/test.db"
     env["SECRET_KEY"] = "test_secret_key_for_testing_only"
+    # Never start the real Telegram bot from tests
+    env["TELEGRAM_BOT_TOKEN"] = ""
     
     process = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--port", "8001"],

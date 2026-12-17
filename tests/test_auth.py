@@ -26,16 +26,30 @@ async def test_root_redirects_to_login_when_not_authenticated(client: TestClient
 
 
 @pytest.mark.asyncio
-async def test_logout(authenticated_client: TestClient):
-    """Test logout functionality."""
+async def test_logout(client: TestClient, test_user: User):
+    """Test logout clears a real login session."""
+    from tests.auth_helpers import log_in
+
+    log_in(client, test_user)
+    response = client.get("/dashboard", follow_redirects=False)
+    assert response.status_code == 200
+
     # Should redirect to login
-    response = authenticated_client.get("/logout", follow_redirects=False)
+    response = client.get("/logout", follow_redirects=False)
     assert response.status_code == 302
     assert response.headers["location"] == "/login"
 
     # Session should be cleared
-    response = authenticated_client.get("/dashboard", follow_redirects=False)
+    response = client.get("/dashboard", follow_redirects=False)
     assert response.status_code == 302  # Should redirect to login
+
+
+@pytest.mark.asyncio
+async def test_health(client: TestClient):
+    """Test the health endpoint used by the Docker health check."""
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
 
 
 @pytest.mark.asyncio

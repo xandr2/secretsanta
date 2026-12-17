@@ -7,10 +7,20 @@ in Secret Santa events, ensuring no one is matched with themselves.
 import random
 from typing import List
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Event, EventStatus, Participant, User
+from app.models import Event, EventStatus, Participant
+
+
+async def get_event_for_update(event_id: int, session: AsyncSession) -> Event | None:
+    """Serialize participant and matching changes for the same event."""
+    statement = select(Event).where(Event.id == event_id)
+    if session.get_bind().dialect.name == "sqlite":
+        await session.execute(update(Event).where(Event.id == event_id).values(id=Event.id))
+    else:
+        statement = statement.with_for_update()
+    return await session.scalar(statement.execution_options(populate_existing=True))
 
 
 def derangement_shuffle(items: List[int]) -> List[int]:
@@ -54,7 +64,7 @@ async def check_and_trigger_matching(
     """Check if event should be matched and trigger matching if conditions are met.
 
     Conditions:
-        - Participant count equals target_count
+        - Participant count equals target_count (and is at least 2)
         - All participants have non-empty wishlists
         - Event status is OPEN
 
@@ -66,10 +76,10 @@ async def check_and_trigger_matching(
         bool: True if matching was triggered, False otherwise
     """
     # Get event
-    result = await session.execute(select(Event).where(Event.id == event_id))
-    event = result.scalar_one_or_none()
+    event = await get_event_for_update(event_id, session)
 
     if not event or event.status != EventStatus.OPEN:
+        await session.commit()
         return False
 
     # Get all participants
@@ -78,13 +88,16 @@ async def check_and_trigger_matching(
     )
     participants = list(participants_result.scalars().all())
 
-    # Check conditions
-    if len(participants) != event.target_count:
+    # Check conditions. With fewer than 2 people someone would draw themselves.
+    if (
+        len(participants) < 2
+        or len(participants) != event.target_count
+        or any(not p.wishlist_text.strip() for p in participants)
+    ):
+        await session.commit()
         return False
 
-    # Check all participants have non-empty wishlists
-    if any(not p.wishlist_text.strip() for p in participants):
-        return False
+    event.status = EventStatus.MATCHED
 
     # Perform derangement shuffle
     user_ids = [p.user_id for p in participants]
@@ -97,10 +110,6 @@ async def check_and_trigger_matching(
     for participant in participants:
         participant.santa_for_user_id = matching_map[participant.user_id]
         session.add(participant)
-
-    # Update event status
-    event.status = EventStatus.MATCHED
-    session.add(event)
 
     await session.commit()
 

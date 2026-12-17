@@ -92,7 +92,7 @@
                 </div>
                 <div>
                     <div class="text-sm text-base-content/70">Budget</div>
-                    <div class="text-2xl font-bold">${{ "%.2f"|format(event.budget) }}</div>
+                    <div class="text-2xl font-bold">{% if event.budget > 0 %}${{ "%.2f"|format(event.budget) }}{% else %}Not set{% endif %}</div>
                 </div>
                 <div>
                     <div class="text-sm text-base-content/70">Participants</div>

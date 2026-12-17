@@ -37,34 +37,11 @@
 
     <div class="card bg-base-200 shadow-xl">
         <div class="card-body">
+            {% if error %}
+            <div class="alert alert-error" role="alert">{{ error }}</div>
+            {% endif %}
             <form method="post" action="/wishlists/{{ wishlist.id }}/edit">
-                <div class="form-control mb-4">
-                    <label class="label" for="title">
-                        <span class="label-text font-semibold">Title</span>
-                    </label>
-                    <input
-                        type="text"
-                        id="title"
-                        name="title"
-                        value="{{ wishlist.title }}"
-                        placeholder="e.g., $0-30, $30-50, Birthday"
-                        class="input input-bordered w-full"
-                        required
-                    />
-                </div>
-
-                <div class="form-control mb-4">
-                    <label class="label" for="content">
-                        <span class="label-text font-semibold">Content</span>
-                    </label>
-                    <textarea
-                        id="content"
-                        name="content"
-                        placeholder="Enter your wishlist items here..."
-                        class="textarea textarea-bordered h-32"
-                    >{{ wishlist.content }}</textarea>
-                </div>
-
+                {% include "wishlists/fields.html" %}
                 <div class="card-actions justify-end">
                     <a href="/wishlists" class="btn btn-ghost">Cancel</a>
                     <button type="submit" class="btn btn-primary">Save Changes</button>

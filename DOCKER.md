@@ -37,7 +37,7 @@ docker build -f Dockerfile -t secret-santa:latest .
 ```bash
 docker run -d \
   --name secret_santa \
-  -p 8000:8000 \
+  -p 8001:8001 \
   --env-file .env \
   -v secret_santa_data:/app/data \
   secret-santa:latest
@@ -87,27 +87,29 @@ volumes:
 ## Health Checks
 
 Both Dockerfiles include health checks that verify the application is responding:
-- Checks `/login` endpoint every 30 seconds
+- Checks the `/health` endpoint every 30 seconds, after a 30-second startup grace period
 - Container marked unhealthy if checks fail 3 times
+
+The image runs uvicorn straight from its virtualenv, so it needs no network access to start.
+If the health check reports `Connection refused`, the web server isn't running: read the
+container log (`docker logs secret_santa_web`), and make sure your stack (for example in
+Portainer) doesn't override the image's command with `uv run ...`, which reinstalls
+dependencies on every start.
 
 ## Building for Production
 
-**Optimized build:**
 ```bash
-docker build \
-  --target production \
-  -f Dockerfile.uv \
-  -t secret-santa:latest \
-  --build-arg BUILD_DATE=$(date -u +'%Y-%m-%dT%H:%M:%SZ') \
-  .
+docker build -f Dockerfile.uv -t secret-santa:latest .
 ```
+
+The build installs exactly the versions pinned in `uv.lock`, without the dev tools.
 
 ## Troubleshooting
 
 ### Container won't start
 1. Check logs: `docker logs secret_santa_web`
 2. Verify `.env` file exists and has required variables
-3. Check port 8000 is not already in use
+3. Check port 8001 is not already in use
 
 ### Database issues
 1. Ensure volume is mounted correctly
@@ -156,9 +158,10 @@ This mounts the `./app` directory so code changes are reflected immediately.
    docker push xandr2/secret-santa:latest
    ```
 
-   Or use the helper script:
+   Or use the helper script, which always builds first so the pushed image matches
+   your current code (`--rebuild` builds without the cache):
    ```bash
-   ./push-docker.sh
+   ./push-docker.sh latest
    ```
 
 4. **Deploy using Docker Hub image:**
