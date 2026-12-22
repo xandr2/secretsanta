@@ -24,3 +24,12 @@ for (const button of document.querySelectorAll("button[data-copy]")) {
         }
     });
 }
+
+const onboarding = document.querySelector("dialog[data-onboarding]");
+if (onboarding) {
+    onboarding.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        onboarding.querySelector("[data-onboarding-skip]").click();
+    });
+    onboarding.showModal();
+}

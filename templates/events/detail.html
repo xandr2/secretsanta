@@ -4,6 +4,8 @@
 
 {% block content %}
 <main class="page-main">
+    <a href="{% if event.status == 'MATCHED' %}/events#past-events{% else %}/events{% endif %}"
+       class="mb-4 inline-block text-sm font-medium text-primary underline underline-offset-4">Back to {% if event.status == 'MATCHED' %}past events{% else %}events{% endif %}</a>
     {% if error %}<p class="alert alert-error mb-5" role="alert">{{ error }}</p>{% endif %}
     <header class="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div class="min-w-0">
@@ -17,21 +19,37 @@
             </div>
             <h1 class="page-title">{{ event.title }}</h1>
         </div>
-        {% if current_participant and event.status == 'OPEN' %}
-        <a href="/events/{{ event.id }}/select-wishlist" class="btn btn-primary">Update Wishlist</a>
-        {% elif event.status == 'OPEN' %}
-        <a href="/events/{{ event.id }}/select-wishlist" class="btn btn-primary">Join This Event</a>
+        {% if event.status == 'OPEN' %}
+        <div class="flex flex-wrap gap-2">
+            <a href="/events/{{ event.id }}/select-wishlist" class="btn {% if draw_ready %}btn-outline{% else %}btn-primary{% endif %}">
+                {{ 'Update Wishlist' if current_participant else 'Join This Event' }}
+            </a>
+            {% if draw_ready %}
+            <form method="post" action="/events/{{ event.id }}/draw">
+                {% include "csrf_field.html" %}
+                <button type="submit" class="btn btn-primary"
+                        data-confirm="Run the draw now? Participants can only change their Ignore choice before the draw.">Run draw</button>
+            </form>
+            {% endif %}
+        </div>
         {% endif %}
     </header>
 
-    {% if current_participant and santa_target and event.status == 'MATCHED' %}
-    <section class="mb-5 rounded-box bg-primary p-5 text-primary-content sm:p-7" aria-labelledby="santa-target">
-        <h2 id="santa-target" class="font-display text-2xl">You’re giving to {{ santa_target.name }}</h2>
+    {% if event.status == 'MATCHED' %}
+    <section class="mb-5 rounded-box bg-primary p-5 text-primary-content sm:p-7" aria-labelledby="draw-result">
+        <h2 id="draw-result" class="font-display text-2xl">Draw result</h2>
+        {% if santa_target %}
+        <p class="mt-2 font-semibold">You’re giving to {{ santa_target.name }}</p>
         {% if santa_target_wishlist %}
         <h3 class="mb-2 mt-4 text-sm font-semibold">Their wishlist</h3>
         <p class="whitespace-pre-wrap break-words rounded-xl bg-base-100 p-4 text-base-content">{{ santa_target_wishlist }}</p>
         {% else %}
         <p class="mt-2 text-sm">No wishlist provided.</p>
+        {% endif %}
+        {% elif current_participant %}
+        <p class="mt-2 text-sm">Your assignment is unavailable.</p>
+        {% else %}
+        <p class="mt-2 text-sm">The draw is complete. Participants can see their own assigned recipient.</p>
         {% endif %}
     </section>
     {% endif %}
@@ -74,7 +92,18 @@
 
         <section class="surface min-w-0 p-5 sm:p-6" aria-labelledby="participants-heading">
             <h2 id="participants-heading" class="section-title mb-3">Participants</h2>
+            {% if event.status == 'OPEN' %}
+            <p class="mb-3 text-sm text-base-content/75">The host runs the draw after everyone joins and has a chance to set their Ignore choice.</p>
+            {% endif %}
             {% if participants %}
+            {% set can_choose_ignore = current_participant and event.status == 'OPEN' and participants|length > 1 %}
+            {% if can_choose_ignore %}
+            <form method="post" action="/events/{{ event.id }}/ignore">
+                {% include "csrf_field.html" %}
+                <fieldset class="min-w-0" aria-describedby="ignore-help">
+                    <legend class="font-semibold">Ignore one person (optional)</legend>
+                    <p id="ignore-help" class="mt-1 text-sm text-base-content/75">Choose someone you don’t want to draw. Only you can see your choice.</p>
+            {% endif %}
             <ul class="divide-y divide-base-300">
                 {% for item in participants %}
                 <li class="flex min-w-0 items-center gap-3 py-3">
@@ -89,10 +118,32 @@
                         <p class="break-words font-semibold">{{ item.user.name }}</p>
                         <p class="text-sm text-base-content/75">Joined {{ item.participant.joined_at.strftime('%B %d, %Y') }}</p>
                     </div>
-                    {% if user.id == item.user.id %}<span class="badge badge-primary shrink-0">You</span>{% endif %}
+                    {% if user.id == item.user.id %}
+                    <span class="badge badge-primary shrink-0">You</span>
+                    {% else %}
+                    {% set ignored = current_participant and current_participant.ignored_user_id == item.user.id %}
+                    {% if ignored %}<span class="badge badge-warning shrink-0">Ignore</span>{% endif %}
+                    {% if can_choose_ignore %}
+                    <input type="radio" name="ignored_user_id" value="{{ item.user.id }}"
+                           aria-label="Ignore {{ item.user.name }}" class="radio radio-primary radio-sm shrink-0"
+                           {% if ignored %}checked{% endif %} />
+                    {% endif %}
+                    {% endif %}
                 </li>
                 {% endfor %}
             </ul>
+            {% if can_choose_ignore %}
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-base-300 pt-3">
+                        <label class="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+                            <input type="radio" name="ignored_user_id" value="0" class="radio radio-primary radio-sm"
+                                   {% if not current_participant.ignored_user_id %}checked{% endif %} />
+                            No one
+                        </label>
+                        <button type="submit" class="btn btn-sm btn-outline">Save Ignore choice</button>
+                    </div>
+                </fieldset>
+            </form>
+            {% endif %}
             {% else %}
             <p class="empty-state">No participants yet.</p>
             {% endif %}

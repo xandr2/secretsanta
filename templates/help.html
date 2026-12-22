@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+
+{% block title %}{{ guide.title }} - Secret Santa{% endblock %}
+
+{% block content %}
+{% if not user %}
+<header class="border-b border-base-300 bg-base-100">
+    <div class="app-width flex min-h-16 items-center justify-between gap-4">
+        <a href="/login" class="font-display text-2xl text-primary">Secret Santa</a>
+        <a href="/login" class="btn btn-sm btn-outline">{{ guide.sign_in }}</a>
+    </div>
+</header>
+{% endif %}
+<main class="page-main">
+    <header class="mb-7 flex flex-wrap items-start justify-between gap-4 border-b border-base-300 pb-6">
+        <div>
+            <h1 class="page-title">{{ guide.title }}</h1>
+            <p class="mt-2 text-base-content/75">{{ guide.intro }}</p>
+        </div>
+        <nav aria-label="{{ guide.language_label }}" class="flex gap-1">
+            {% for code, label in [('en', 'EN'), ('uk', 'UA'), ('ru', 'RU')] %}
+            <a href="/help?lang={{ code }}" hreflang="{{ code }}" lang="{{ code }}" class="section-link"
+               {% if lang == code %}aria-current="page"{% endif %}>{{ label }}</a>
+            {% endfor %}
+        </nav>
+    </header>
+    <div class="grid items-start gap-6 lg:grid-cols-[15rem_1fr]">
+        <nav class="surface p-4 lg:sticky lg:top-4" aria-labelledby="help-topics">
+            <h2 id="help-topics" class="mb-2 px-3 font-semibold text-primary">{{ guide.topics_label }}</h2>
+            <ul class="grid sm:grid-cols-2 lg:grid-cols-1">
+                {% for topic in topics %}
+                <li><a href="#{{ topic }}" class="section-link w-full">{{ guide.topics[topic][0] }}</a></li>
+                {% endfor %}
+            </ul>
+        </nav>
+        <div class="grid min-w-0 gap-4">
+            {% for topic, (width, height) in topics.items() %}
+            {% set title, instructions, image_alt = guide.topics[topic] %}
+            <section id="{{ topic }}" class="surface scroll-mt-4 p-5 sm:p-6" aria-labelledby="{{ topic }}-heading">
+                <h2 id="{{ topic }}-heading" class="section-title">{{ title }}</h2>
+                <p class="mt-2 leading-relaxed text-base-content/80">{{ instructions }}</p>
+                <a href="/static/help/{{ topic }}.webp" class="mt-4 block max-w-fit overflow-hidden rounded-xl border border-base-300">
+                    <img src="/static/help/{{ topic }}.webp" width="{{ width }}" height="{{ height }}"
+                         alt="{{ image_alt }}" loading="lazy" class="h-auto max-w-full" />
+                </a>
+            </section>
+            {% endfor %}
+        </div>
+    </div>
+</main>
+{% endblock %}

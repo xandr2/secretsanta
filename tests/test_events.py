@@ -78,9 +78,9 @@ async def test_join_event_invalid_code(authenticated_client: TestClient):
 
 
 @pytest.mark.asyncio
-async def test_matching_logic(db_session, test_user: User):
+async def test_matching_logic(authenticated_client: TestClient, db_session, test_user: User):
     """Test derangement shuffle matching logic."""
-    from app.services.matching import check_and_trigger_matching, derangement_shuffle
+    from app.services.matching import derangement_shuffle
 
     # Test derangement shuffle
     items = [1, 2, 3, 4]
@@ -136,8 +136,8 @@ async def test_matching_logic(db_session, test_user: User):
     await db_session.commit()
 
     # Trigger matching
-    result = await check_and_trigger_matching(event.id, db_session)
-    assert result is True
+    result = authenticated_client.post(f"/events/{event.id}/draw", follow_redirects=False)
+    assert result.headers["location"] == f"/events/{event.id}"
 
     # Verify event is matched
     await db_session.refresh(event)
@@ -269,25 +269,22 @@ async def test_joining_by_event_id_requires_invite_code(
 
 
 @pytest.mark.asyncio
-async def test_matching_needs_two_participants(db_session, test_user: User):
+async def test_matching_needs_two_participants(authenticated_client, db_session, test_user: User):
     """An event with a target of 1 (old data) must not match someone with themselves."""
-    from app.services.matching import check_and_trigger_matching
-
     event = await make_event(db_session, test_user, target_count=1)
     db_session.add(Participant(user_id=test_user.id, event_id=event.id, wishlist_text="Books"))
     await db_session.commit()
 
-    assert await check_and_trigger_matching(event.id, db_session) is False
+    response = authenticated_client.post(f"/events/{event.id}/draw")
+    assert "The draw needs the full participant count" in response.text
     await db_session.refresh(event)
     assert event.status == EventStatus.OPEN
 
 
 @pytest.mark.asyncio
-async def test_matching_runs_only_once(db_session, test_user: User, other_user: User):
+async def test_matching_runs_only_once(authenticated_client, db_session, test_user: User, other_user: User):
     """If another request matched the event first, a second match is refused."""
     from sqlalchemy import select, text
-
-    from app.services.matching import check_and_trigger_matching
 
     event = await make_event(db_session, test_user, target_count=2)
     for user in (test_user, other_user):
@@ -301,7 +298,8 @@ async def test_matching_runs_only_once(db_session, test_user: User, other_user: 
     await db_session.commit()
     assert event.status == EventStatus.OPEN
 
-    assert await check_and_trigger_matching(event.id, db_session) is False
+    response = authenticated_client.post(f"/events/{event.id}/draw", follow_redirects=False)
+    assert response.headers["location"] == f"/events/{event.id}"
     result = await db_session.execute(select(Participant).where(Participant.event_id == event.id))
     assert all(p.santa_for_user_id is None for p in result.scalars().all())
 
@@ -310,3 +308,131 @@ def test_event_status_renders_as_value():
     """Templates and bot messages show "MATCHED", not "EventStatus.MATCHED"."""
     assert str(EventStatus.MATCHED) == "MATCHED"
     assert f"{EventStatus.OPEN}" == "OPEN"
+
+
+async def test_past_events_show_only_visible_games_and_the_viewers_draw(
+    client: TestClient, db_session, test_user: User, other_user: User
+):
+    third_user = User(google_id="third", email="third@example.test", name="Third User")
+    db_session.add(third_user)
+    await db_session.flush()
+    past = await make_event(db_session, other_user)
+    unrelated = await make_event(db_session, third_user)
+    past.status = unrelated.status = EventStatus.MATCHED
+    db_session.add_all([
+        Participant(
+            user_id=test_user.id, event_id=past.id, wishlist_text="A notebook",
+            santa_for_user_id=other_user.id,
+        ),
+        Participant(
+            user_id=other_user.id, event_id=past.id, wishlist_text="A tea set",
+            santa_for_user_id=third_user.id,
+        ),
+        Participant(
+            user_id=third_user.id, event_id=past.id, wishlist_text="Private socks",
+            santa_for_user_id=test_user.id,
+        ),
+    ])
+    await db_session.commit()
+
+    log_in(client, test_user)
+    events = client.get("/events")
+    assert events.status_code == 200
+    assert 'id="past-events"' in events.text
+    assert events.text.count(f'href="/events/{past.id}"') == 1
+    assert f'href="/events/{unrelated.id}"' not in events.text
+
+    result = client.get(f"/events/{past.id}")
+    assert "Draw result" in result.text
+    assert f"You’re giving to {other_user.name}" in result.text
+    assert "A tea set" in result.text
+    assert "Private socks" not in result.text
+
+    blocked = client.get(f"/events/{unrelated.id}", follow_redirects=False)
+    assert blocked.headers["location"] == "/events/join"
+
+
+async def test_draw_respects_each_ignore_choice_and_can_retry(
+    client: TestClient, db_session, test_user: User, other_user: User, monkeypatch
+):
+    third_user = User(google_id="guest", email="guest@example.test", name="Guest")
+    db_session.add(third_user)
+    await db_session.commit()
+    event = await make_event(db_session, test_user)
+    event_url = f"/events/{event.id}"
+    notified = []
+
+    async def notify_matches(event_id, session):
+        notified.append(event_id)
+
+    monkeypatch.setattr("app.bot.send_match_notifications", notify_matches)
+    for user in (test_user, other_user, third_user):
+        log_in(client, user)
+        response = client.post(
+            f"{event_url}/join-confirm",
+            data={"code": event.code, "custom_wishlist": "Books"},
+            follow_redirects=False,
+        )
+        assert response.headers["location"] == event_url
+    assert event.status == EventStatus.OPEN
+    assert not notified
+
+    # The last person to join can choose and clear an exclusion.
+    ignored = client.post(f"{event_url}/ignore", data={"ignored_user_id": test_user.id})
+    assert ">Ignore</span>" in ignored.text
+    cleared = client.post(f"{event_url}/ignore", data={"ignored_user_id": 0})
+    assert ">Ignore</span>" not in cleared.text
+    assert client.post(f"{event_url}/draw").status_code == 403
+
+    log_in(client, test_user)
+    ignored = client.post(f"{event_url}/ignore", data={"ignored_user_id": other_user.id})
+    assert ">Ignore</span>" in ignored.text
+    for invalid_id in (test_user.id, 99999):
+        invalid = client.post(f"{event_url}/ignore", data={"ignored_user_id": invalid_id})
+        assert "Choose another participant in this event" in invalid.text
+        assert (await get_participant(db_session, event, test_user)).ignored_user_id == other_user.id
+
+    log_in(client, other_user)
+    assert ">Ignore</span>" not in client.get(event_url).text
+    client.post(f"{event_url}/ignore", data={"ignored_user_id": test_user.id})
+
+    log_in(client, test_user)
+    response = client.post(f"{event_url}/draw")
+    assert "No draw can satisfy all Ignore choices" in response.text
+    assert event.status == EventStatus.OPEN
+    assert not notified
+    for user in (test_user, other_user, third_user):
+        assert (await get_participant(db_session, event, user)).santa_for_user_id is None
+
+    log_in(client, other_user)
+    client.post(f"{event_url}/ignore", data={"ignored_user_id": third_user.id})
+    log_in(client, test_user)
+    response = client.post(f"{event_url}/draw")
+    assert f"You’re giving to {third_user.name}" in response.text
+    assert (await get_participant(db_session, event, other_user)).santa_for_user_id == test_user.id
+    assert (await get_participant(db_session, event, third_user)).santa_for_user_id == other_user.id
+    assert notified == [event.id]
+    assert 'name="ignored_user_id"' not in response.text
+
+    client.post(f"{event_url}/ignore", data={"ignored_user_id": 0})
+    assert (await get_participant(db_session, event, test_user)).ignored_user_id == other_user.id
+    client.post(f"{event_url}/draw")
+    assert notified == [event.id]
+
+
+async def test_ignore_choice_clears_when_the_selected_participant_leaves(
+    client: TestClient, db_session, test_user: User, other_user: User
+):
+    event = await make_event(db_session, test_user)
+    db_session.add_all([
+        Participant(
+            user_id=test_user.id, event_id=event.id, wishlist_text="Books",
+            ignored_user_id=other_user.id,
+        ),
+        Participant(user_id=other_user.id, event_id=event.id, wishlist_text="Mugs"),
+    ])
+    await db_session.commit()
+
+    log_in(client, other_user)
+    client.post(f"/events/{event.id}/unjoin")
+    assert (await get_participant(db_session, event, test_user)).ignored_user_id is None

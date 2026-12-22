@@ -262,6 +262,15 @@ async def test_concurrent_joins_cannot_overfill_event(tmp_path, monkeypatch):
                 )
                 assert all(result.status_code in (200, 302) for result in results)
 
+                async with sessions() as session:
+                    waiting = await session.get(Event, event.id)
+                    assert waiting.status == EventStatus.OPEN
+
+                draws = await asyncio.gather(
+                    *(client.post(f"/events/{event.id}/draw", headers={"x-test-user": "0"}) for _ in range(2))
+                )
+                assert all(result.headers["location"] == f"/events/{event.id}" for result in draws)
+
         async with sessions() as session:
             saved_event = await session.get(Event, event.id)
             participants = (await session.scalars(select(Participant))).all()

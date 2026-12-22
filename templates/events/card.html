@@ -1,0 +1,17 @@
+{% macro event_card(event, show_code=false, show_created=false) %}
+<a class="surface block min-w-0 p-4 hover:border-primary/50 sm:p-5" href="/events/{{ event.id }}">
+    <div class="flex flex-wrap items-start justify-between gap-2">
+        <h3 class="min-w-0 break-words font-semibold text-primary">{{ event.title }}</h3>
+        {% if event.status == 'MATCHED' %}
+        <span class="badge badge-success">Matched</span>
+        {% else %}
+        <span class="badge badge-warning">Open</span>
+        {% endif %}
+    </div>
+    <p class="mt-2 text-sm text-base-content/75">
+        {% if event.budget > 0 %}${{ "%.2f"|format(event.budget) }} budget{% else %}No budget set{% endif %}
+        {% if show_created %}<span class="mx-1" aria-hidden="true">·</span> Created {{ event.created_at.strftime('%Y-%m-%d') }}{% endif %}
+        {% if show_code %}<span class="mx-1" aria-hidden="true">·</span> <span class="font-mono">{{ event.code }}</span>{% endif %}
+    </p>
+</a>
+{% endmacro %}

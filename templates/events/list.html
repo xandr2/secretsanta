@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "events/card.html" import event_card %}
+
+{% block title %}Events - Secret Santa{% endblock %}
+
+{% block content %}
+<main class="page-main">
+    <header class="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-base-300 pb-6">
+        <h1 class="page-title">Events</h1>
+        <div class="flex flex-wrap gap-2">
+            <a href="/events/join" class="btn btn-outline">Join an event</a>
+            <a href="/events/create" class="btn btn-primary">Create event</a>
+        </div>
+    </header>
+
+    <section class="mb-8" aria-labelledby="open-events-heading">
+        <h2 id="open-events-heading" class="section-title mb-4">Open events</h2>
+        {% if open_events %}
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {% for event in open_events %}{{ event_card(event, event.creator_id == user.id) }}{% endfor %}
+        </div>
+        {% else %}
+        <p class="empty-state">You have no open events.</p>
+        {% endif %}
+    </section>
+
+    <section id="past-events" aria-labelledby="past-events-heading">
+        <h2 id="past-events-heading" class="section-title mb-2">Past events</h2>
+        <p class="mb-4 text-sm text-base-content/75">Open a matched event to see its details and your draw result.</p>
+        {% if past_events %}
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {% for event in past_events %}{{ event_card(event, show_created=true) }}{% endfor %}
+        </div>
+        {% else %}
+        <p class="empty-state">Your matched events will appear here.</p>
+        {% endif %}
+    </section>
+</main>
+{% endblock %}

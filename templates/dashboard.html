@@ -1,25 +1,11 @@
 {% extends "base.html" %}
 
+{% from "events/card.html" import event_card %}
+
 {% block title %}Dashboard - Secret Santa{% endblock %}
 
-{% macro event_card(event, show_code=false) %}
-<a class="surface block min-w-0 p-4 hover:border-primary/50 sm:p-5" href="/events/{{ event.id }}">
-    <div class="flex flex-wrap items-start justify-between gap-2">
-        <h3 class="min-w-0 break-words font-semibold text-primary">{{ event.title }}</h3>
-        {% if event.status == 'MATCHED' %}
-        <span class="badge badge-success">Matched</span>
-        {% else %}
-        <span class="badge badge-warning">Open</span>
-        {% endif %}
-    </div>
-    <p class="mt-2 text-sm text-base-content/75">
-        {% if event.budget > 0 %}${{ "%.2f"|format(event.budget) }} budget{% else %}No budget set{% endif %}
-        {% if show_code %}<span class="mx-1" aria-hidden="true">·</span> <span class="font-mono">{{ event.code }}</span>{% endif %}
-    </p>
-</a>
-{% endmacro %}
-
 {% block content %}
+{% if user.onboarding_pending %}{% include "onboarding.html" %}{% endif %}
 <main class="page-main">
     <header class="mb-8 flex flex-wrap items-end justify-between gap-5 border-b border-base-300 pb-6 sm:mb-10">
         <h1 class="page-title min-w-0">Welcome, {{ user.name }}</h1>
@@ -30,7 +16,10 @@
     </header>
 
     <section id="events" class="mb-9 scroll-mt-5" aria-labelledby="events-heading">
-        <h2 id="events-heading" class="section-title mb-4">Events</h2>
+        <div class="section-header">
+            <h2 id="events-heading" class="section-title">Events</h2>
+            <a href="/events" class="btn btn-ghost">View all events</a>
+        </div>
         <div class="grid gap-6 md:grid-cols-2">
             <div class="min-w-0">
                 <h3 class="mb-2 text-sm font-semibold">Created by you</h3>

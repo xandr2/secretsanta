@@ -85,3 +85,44 @@ async def test_dashboard_accessible_when_authenticated(authenticated_client: Tes
     assert response.status_code == 200
     assert "Welcome" in response.text
 
+
+async def test_new_user_can_dismiss_onboarding_and_open_help(client: TestClient, monkeypatch):
+    from app.main import oauth
+
+    async def authorize_access_token(_request):
+        return {"userinfo": {
+            "sub": "new-account",
+            "name": "New User",
+            "email": "new@example.test",
+            "email_verified": True,
+        }}
+
+    monkeypatch.setattr(oauth.google, "authorize_access_token", authorize_access_token)
+    dashboard = client.get("/auth/google/callback")
+    assert dashboard.url.path == "/dashboard"
+    assert "data-onboarding-skip" in dashboard.text
+
+    response = client.post(
+        "/onboarding/dismiss",
+        data={"destination": "help", "csrf_token": read_csrf_token(dashboard)},
+    )
+    assert response.url.path == "/help"
+    assert "Share a wishlist with friends" in response.text
+    assert "data-onboarding-skip" not in client.get("/auth/google/callback").text
+
+
+@pytest.mark.parametrize(
+    ("language", "title", "html_lang"),
+    [("en", "Help", "en"), ("uk", "Довідка", "uk"), ("ru", "Помощь", "ru")],
+)
+def test_help_is_public_and_localized(client: TestClient, language, title, html_lang):
+    response = client.get("/help", params={"lang": language})
+    assert response.status_code == 200
+    assert f'<html lang="{html_lang}"' in response.text
+    assert f">{title}</h1>" in response.text
+    assert 'href="#ignore"' in response.text
+    assert '<section id="ignore"' in response.text
+    assert '<img src="/static/help/ignore.webp"' in response.text
+    assert "Save Ignore choice" in response.text
+    assert "Run draw" in response.text
+

@@ -1,0 +1,14 @@
+<dialog class="onboarding-dialog surface w-11/12 max-w-lg p-5 shadow-lg sm:p-7"
+        aria-labelledby="onboarding-title" data-onboarding>
+    <h2 id="onboarding-title" class="section-title">Welcome to Secret Santa</h2>
+    <ul class="my-5 space-y-3 text-sm text-base-content/80">
+        <li><strong class="text-primary">Wishlists</strong> · Save your gift ideas and share a link with friends.</li>
+        <li><strong class="text-primary">Events</strong> · Organize a gift exchange, join with a code, or see your draw result in Past events.</li>
+        <li><strong class="text-primary">Telegram</strong> · Connect from the account menu to receive event notifications.</li>
+    </ul>
+    <form action="/onboarding/dismiss" method="post" class="flex flex-wrap justify-end gap-2">
+        {% include "csrf_field.html" %}
+        <button type="submit" name="destination" value="dashboard" class="btn btn-ghost" data-onboarding-skip autofocus>Skip</button>
+        <button type="submit" name="destination" value="help" class="btn btn-primary">Open Help</button>
+    </form>
+</dialog>

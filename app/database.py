@@ -76,13 +76,17 @@ def upgrade_schema(conn: Connection) -> None:
         "user": {
             "invite_attempt_window": "INTEGER NOT NULL DEFAULT 0",
             "invite_attempt_count": "INTEGER NOT NULL DEFAULT 0",
+            "onboarding_pending": "BOOLEAN NOT NULL DEFAULT FALSE",
         },
         "globalwishlist": {
             "price_min_cents": "INTEGER",
             "price_max_cents": "INTEGER",
             "completed_lines": "JSON NOT NULL DEFAULT '[]'",
         },
-        "participant": {"wishlist_id": "INTEGER REFERENCES globalwishlist(id)"},
+        "participant": {
+            "wishlist_id": "INTEGER REFERENCES globalwishlist(id)",
+            "ignored_user_id": "INTEGER REFERENCES \"user\"(id)",
+        },
     }
     inspector = inspect(conn)
     for table, columns in additions.items():

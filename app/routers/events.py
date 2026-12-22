@@ -12,6 +12,7 @@ import secrets
 import time
 from decimal import Decimal
 from typing import Optional
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -22,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import require_csrf
 from app.database import get_session
 from app.models import Event, EventStatus, GlobalWishlist, Participant, User
-from app.services.matching import check_and_trigger_matching, get_event_for_update
+from app.services.matching import can_run_draw, draw_event, get_event_for_update
 from app.services.wishlists import (
     budget_distance,
     get_owned_wishlist,
@@ -126,6 +127,37 @@ async def get_wishlist_choices(session: AsyncSession, user_id: int, budget: floa
         if choices and price_bounds(choices[0]["wishlist"]) is not None:
             choices[0]["best_match"] = True
     return choices
+
+
+@router.get("", response_class=HTMLResponse)
+async def list_events(
+    request: Request,
+    user: Optional[User] = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    if not user:
+        return RedirectResponse(url="/login", status_code=302)
+
+    joined_events = select(Participant.event_id).where(Participant.user_id == user.id)
+    visible_events = await session.scalars(
+        select(Event)
+        .where(or_(Event.creator_id == user.id, Event.id.in_(joined_events)))
+        .order_by(Event.created_at.desc(), Event.id.desc())
+    )
+    events_by_status = {EventStatus.OPEN: [], EventStatus.MATCHED: []}
+    for event in visible_events:
+        events_by_status[event.status].append(event)
+
+    return templates.TemplateResponse(
+        request,
+        "events/list.html",
+        get_template_context(
+            request,
+            user=user,
+            open_events=events_by_status[EventStatus.OPEN],
+            past_events=events_by_status[EventStatus.MATCHED],
+        ),
+    )
 
 
 @router.get("/create", response_class=HTMLResponse)
@@ -510,9 +542,6 @@ async def join_event_confirm(
             # Log error but don't fail the join
             print(f"Error sending join notification: {e}")
 
-    # Check and trigger matching (does nothing unless the event is OPEN and full)
-    await check_and_trigger_matching(event.id, session)
-
     return RedirectResponse(url=f"/events/{event.id}", status_code=302)
 
 
@@ -567,16 +596,12 @@ async def event_detail(
     # If matched, get santa target and their wishlist
     santa_target = None
     santa_target_wishlist = None
-    if current_participant and current_participant.santa_for_user_id:
-        target_result = await session.execute(
-            select(User).where(User.id == current_participant.santa_for_user_id)
-        )
-        santa_target = target_result.scalar_one_or_none()
-
-        if santa_target:
-            target_participant = await get_participant(session, event.id, santa_target.id)
-            if target_participant:
-                santa_target_wishlist = target_participant.wishlist_text
+    if event.status == EventStatus.MATCHED and current_participant:
+        for participant, member in participants_data:
+            if member.id == current_participant.santa_for_user_id:
+                santa_target = member
+                santa_target_wishlist = participant.wishlist_text
+                break
 
     participants = [{"participant": p, "user": u} for p, u in participants_data]
 
@@ -602,10 +627,63 @@ async def event_detail(
             santa_target=santa_target,
             santa_target_wishlist=santa_target_wishlist,
             is_creator=is_creator,
+            draw_ready=is_creator and can_run_draw(event, [p for p, _ in participants_data]),
             join_link=join_link,
             error=error,
         ),
     )
+
+
+@router.post("/{event_id}/ignore", dependencies=[Depends(require_csrf)])
+async def set_ignored_participant(
+    event_id: int,
+    ignored_user_id: int = Form(...),
+    user: Optional[User] = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    if not user:
+        return RedirectResponse(url="/login", status_code=303)
+
+    event = await get_event_for_update(event_id, session)
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found")
+
+    participant = await get_participant(session, event.id, user.id)
+    if not participant:
+        raise HTTPException(status_code=403, detail="Only participants can make an Ignore choice")
+    if event.status != EventStatus.OPEN:
+        return RedirectResponse(url=f"/events/{event.id}", status_code=303)
+
+    if ignored_user_id and (
+        ignored_user_id == user.id or not await get_participant(session, event.id, ignored_user_id)
+    ):
+        error = urlencode({"error": "Choose another participant in this event, or clear your choice."})
+        return RedirectResponse(url=f"/events/{event.id}?{error}", status_code=303)
+
+    participant.ignored_user_id = ignored_user_id or None
+    await session.commit()
+    return RedirectResponse(url=f"/events/{event.id}#participants-heading", status_code=303)
+
+
+@router.post("/{event_id}/draw", dependencies=[Depends(require_csrf)])
+async def run_draw(
+    event_id: int,
+    user: Optional[User] = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    if not user:
+        return RedirectResponse(url="/login", status_code=303)
+
+    event = await get_event_for_update(event_id, session)
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found")
+    if event.creator_id != user.id:
+        raise HTTPException(status_code=403, detail="Only the host can run the draw")
+
+    location = f"/events/{event.id}"
+    if event.status == EventStatus.OPEN and (error := await draw_event(event, session)):
+        location += "?" + urlencode({"error": error})
+    return RedirectResponse(url=location, status_code=303)
 
 
 @router.post("/{event_id}/unjoin", response_class=HTMLResponse, dependencies=[Depends(require_csrf)])
@@ -646,7 +724,12 @@ async def unjoin_event(
     if not participant:
         return RedirectResponse(url=f"/events/{event.id}", status_code=302)
 
-    # Delete participant
+    # Clear choices pointing to the departing member while the event is locked.
+    await session.execute(
+        update(Participant)
+        .where(Participant.event_id == event.id, Participant.ignored_user_id == user.id)
+        .values(ignored_user_id=None)
+    )
     await session.delete(participant)
     await session.commit()
 

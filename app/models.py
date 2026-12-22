@@ -55,6 +55,7 @@ class User(SQLModel, table=True):
     connect_token: str = Field(default_factory=lambda: str(uuid4()), unique=True, index=True)
     invite_attempt_window: int = 0
     invite_attempt_count: int = 0
+    onboarding_pending: bool = False
     created_at: datetime = Field(default_factory=utcnow)
 
     # Relationships
@@ -130,6 +131,7 @@ class Participant(SQLModel, table=True):
         user_id: Foreign key to User
         event_id: Foreign key to Event
         wishlist_text: Snapshot of wishlist text at join time
+        ignored_user_id: Optional recipient excluded from this participant's draw
         santa_for_user_id: Foreign key to User (who this participant is Santa for)
         joined_at: Join timestamp
     """
@@ -139,6 +141,7 @@ class Participant(SQLModel, table=True):
     event_id: int = Field(foreign_key="event.id")
     wishlist_text: str = ""
     wishlist_id: int | None = Field(default=None, foreign_key="globalwishlist.id", index=True)
+    ignored_user_id: int | None = Field(default=None, foreign_key="user.id")
     santa_for_user_id: Optional[int] = Field(default=None, foreign_key="user.id")
     joined_at: datetime = Field(default_factory=utcnow)
 

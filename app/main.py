@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from typing import Optional
 
 import authlib.deprecate  # noqa: F401 (installs Authlib's warning filter first)
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -19,8 +19,9 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.bot import start_bot, stop_bot
 from app.core.config import settings
-from app.core.security import check_csrf, session_csrf_token
+from app.core.security import check_csrf, require_csrf, session_csrf_token
 from app.database import get_session, init_db
+from app.help_content import GUIDES, HELP_TOPICS
 from app.models import User
 from app.routers import events, profile, wishlists
 from app.utils_templates import get_template_context
@@ -182,6 +183,19 @@ async def login_page(request: Request):
     return templates.TemplateResponse(request, "login.html", get_template_context(request))
 
 
+@app.get("/help", response_class=HTMLResponse)
+async def help_page(
+    request: Request, lang: str = "en", user: Optional[User] = Depends(get_current_user)
+):
+    lang = "uk" if lang == "ua" else lang
+    lang = lang if lang in GUIDES else "en"
+    return templates.TemplateResponse(
+        request,
+        "help.html",
+        get_template_context(request, user=user, lang=lang, guide=GUIDES[lang], topics=HELP_TOPICS),
+    )
+
+
 @app.get("/auth/google")
 async def google_auth(request: Request):
     """Initiate Google OAuth flow.
@@ -263,6 +277,7 @@ async def google_auth_callback(
                 email=email,
                 name=name,
                 avatar=avatar,
+                onboarding_pending=True,
             )
             session.add(user)
             await session.commit()
@@ -308,6 +323,20 @@ async def logout(request: Request, csrf_valid: bool = Depends(check_csrf)):
         return RedirectResponse(url="/logout", status_code=303)
     request.session.clear()
     return RedirectResponse(url="/login", status_code=303)
+
+
+@app.post("/onboarding/dismiss", dependencies=[Depends(require_csrf)])
+async def dismiss_onboarding(
+    destination: str = Form("dashboard"),
+    user: Optional[User] = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    if not user:
+        return RedirectResponse(url="/login", status_code=303)
+    if user.onboarding_pending:
+        user.onboarding_pending = False
+        await session.commit()
+    return RedirectResponse(url="/help" if destination == "help" else "/dashboard", status_code=303)
 
 
 @app.get("/dashboard", response_class=HTMLResponse)

@@ -4,10 +4,11 @@
         <a href="/dashboard" class="row-start-1 inline-flex min-h-16 items-center justify-self-start font-display text-2xl tracking-tight text-primary">
             Secret Santa
         </a>
-        <nav aria-label="Main navigation" class="col-span-2 row-start-2 flex gap-1 border-t border-base-300 py-1 sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:border-t-0">
+        <nav aria-label="Main navigation" class="col-span-2 row-start-2 flex flex-wrap gap-1 border-t border-base-300 py-1 sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:border-t-0">
             <a href="/dashboard" class="section-link" {% if path == '/dashboard' %}aria-current="page"{% endif %}>Dashboard</a>
             <a href="/wishlists/" class="section-link" {% if path.startswith('/wishlists') %}aria-current="page"{% endif %}>Wishlists</a>
-            <a href="/dashboard#events" class="section-link" {% if path.startswith('/events') %}aria-current="page"{% endif %}>Events</a>
+            <a href="/events" class="section-link" {% if path.startswith('/events') %}aria-current="page"{% endif %}>Events</a>
+            <a href="/help" class="section-link" {% if path == '/help' %}aria-current="page"{% endif %}>Help</a>
         </nav>
         <details class="relative col-start-2 row-start-1 justify-self-end sm:col-start-3">
             <summary class="account-trigger" aria-label="Account">

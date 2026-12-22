@@ -1,11 +1,8 @@
-"""Matching service for Secret Santa events.
+"""Draw a distinct, eligible recipient for each Secret Santa participant."""
 
-This module handles the derangement shuffle algorithm to match participants
-in Secret Santa events, ensuring no one is matched with themselves.
-"""
-
+from collections import deque
+from collections.abc import Sequence
 from secrets import SystemRandom
-from typing import List
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,7 +22,7 @@ async def get_event_for_update(event_id: int, session: AsyncSession) -> Event | 
     return await session.scalar(statement.execution_options(populate_existing=True))
 
 
-def derangement_shuffle(items: List[int]) -> List[int]:
+def derangement_shuffle(items: list[int]) -> list[int]:
     """Perform derangement shuffle ensuring no element maps to itself.
 
     Args:
@@ -45,7 +42,7 @@ def derangement_shuffle(items: List[int]) -> List[int]:
     result = items.copy()
     max_attempts = 100
 
-    for attempt in range(max_attempts):
+    for _ in range(max_attempts):
         random.shuffle(result)
         # Check if derangement is valid (no element in original position)
         if all(result[i] != items[i] for i in range(len(items))):
@@ -60,58 +57,90 @@ def derangement_shuffle(items: List[int]) -> List[int]:
     return result
 
 
-async def check_and_trigger_matching(
-    event_id: int, session: AsyncSession
+def find_draw(user_ids: list[int], ignored_by_giver: dict[int, int]) -> dict[int, int] | None:
+    """Find a randomized one-to-one assignment, or None if every draw is blocked."""
+    if len(user_ids) < 2 or len(set(user_ids)) != len(user_ids):
+        return None
+    if not ignored_by_giver:
+        return dict(zip(user_ids, derangement_shuffle(user_ids)))
+
+    givers = user_ids.copy()
+    recipients = user_ids.copy()
+    random.shuffle(givers)
+    random.shuffle(recipients)
+    assignments: dict[int, int] = {}
+    giver_by_recipient: dict[int, int] = {}
+    for giver in givers:
+        if not assign_recipient(giver, recipients, ignored_by_giver, assignments, giver_by_recipient):
+            return None
+    return assignments
+
+
+def assign_recipient(
+    giver: int,
+    recipients: list[int],
+    ignored_by_giver: dict[int, int],
+    assignments: dict[int, int],
+    giver_by_recipient: dict[int, int],
 ) -> bool:
-    """Check if event should be matched and trigger matching if conditions are met.
+    """Find a free recipient, reassigning earlier givers along the way if needed."""
+    pending_givers = deque([giver])
+    reached_from: dict[int, int] = {}
+    while pending_givers:
+        candidate = pending_givers.popleft()
+        ignored = ignored_by_giver.get(candidate)
+        for recipient in recipients:
+            if recipient == candidate or recipient == ignored or recipient in reached_from:
+                continue
+            reached_from[recipient] = candidate
+            if recipient in giver_by_recipient:
+                pending_givers.append(giver_by_recipient[recipient])
+                continue
 
-    Conditions:
-        - Participant count equals target_count (and is at least 2)
-        - All participants have non-empty wishlists
-        - Event status is OPEN
+            # Work back from the free recipient to the unassigned giver.
+            while True:
+                new_giver = reached_from[recipient]
+                previous_recipient = assignments.get(new_giver)
+                assignments[new_giver] = recipient
+                giver_by_recipient[recipient] = new_giver
+                if previous_recipient is None:
+                    return True
+                recipient = previous_recipient
+    return False
 
-    Args:
-        event_id: Event ID to check
-        session: Database session
 
-    Returns:
-        bool: True if matching was triggered, False otherwise
-    """
-    # Get event
-    event = await get_event_for_update(event_id, session)
-
-    if not event or event.status != EventStatus.OPEN:
-        await session.commit()
-        return False
-
-    # Get all participants
-    participants_result = await session.execute(
-        select(Participant).where(Participant.event_id == event_id)
+def can_run_draw(event: Event, participants: Sequence[Participant]) -> bool:
+    return (
+        event.status == EventStatus.OPEN
+        and 2 <= len(participants) == event.target_count
+        and all(participant.wishlist_text.strip() for participant in participants)
     )
-    participants = list(participants_result.scalars().all())
 
-    # Check conditions. With fewer than 2 people someone would draw themselves.
-    if (
-        len(participants) < 2
-        or len(participants) != event.target_count
-        or any(not p.wishlist_text.strip() for p in participants)
-    ):
-        await session.commit()
-        return False
+
+async def draw_event(event: Event, session: AsyncSession) -> str | None:
+    """Draw under the caller's event lock. Return a message if the draw cannot run."""
+    participants = (await session.scalars(
+        select(Participant)
+        .where(Participant.event_id == event.id)
+        .execution_options(populate_existing=True)
+    )).all()
+    if not can_run_draw(event, participants):
+        return "The draw needs the full participant count and a wishlist from everyone."
+
+    matching_map = find_draw(
+        [participant.user_id for participant in participants],
+        {
+            participant.user_id: participant.ignored_user_id
+            for participant in participants
+            if participant.ignored_user_id is not None
+        },
+    )
+    if matching_map is None:
+        return "No draw can satisfy all Ignore choices. Ask participants to change or clear a choice, then try again."
 
     event.status = EventStatus.MATCHED
-
-    # Perform derangement shuffle
-    user_ids = [p.user_id for p in participants]
-    shuffled_ids = derangement_shuffle(user_ids)
-
-    # Create mapping
-    matching_map = dict(zip(user_ids, shuffled_ids))
-
-    # Update participants with santa_for_user_id
     for participant in participants:
         participant.santa_for_user_id = matching_map[participant.user_id]
-        session.add(participant)
 
     await session.commit()
 
@@ -119,10 +148,10 @@ async def check_and_trigger_matching(
     # Import here to avoid circular dependency
     try:
         from app.bot import send_match_notifications
-        await send_match_notifications(event_id, session)
+        await send_match_notifications(event.id, session)
     except Exception as e:
         # Log error but don't fail the matching
         print(f"Error sending notifications: {e}")
 
-    return True
+    return None
 

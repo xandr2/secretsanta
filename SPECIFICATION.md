@@ -42,11 +42,12 @@ A lightweight, mobile-friendly web application for organizing Secret Santa gift 
   - "My Events" (Created by me).
   - "Participating" (Joined).
 
-### D. The "Magic" (Auto-Matching)
-- **Trigger:** System checks condition on every "Join" or "Wishlist Update".
+### D. Secret Santa Draw
+- **Ignore choice:** Before the draw, each participant can privately exclude one other participant from their possible recipients.
+- **Trigger:** The host selects **Run draw** after participants have had a chance to set their Ignore choice.
 - **Condition:** `Count(Participants) == Event.target_count` AND `All participants have non-empty wishlists`.
 - **Execution:**
-  1. **Algorithm:** Derangement Shuffle (A cannot match A).
+  1. **Algorithm:** Randomly assign each person a distinct recipient, respecting all Ignore choices and disallowing self-matches. If no valid draw is possible, keep the event open for participants to revise their choices.
   2. **Persistence:** Save `santa_for_user_id` pairs in DB.
   3. **Status:** Update Event status to `MATCHED`.
   4. **Notification:** Trigger Telegram Bot.
@@ -66,7 +67,7 @@ A lightweight, mobile-friendly web application for organizing Secret Santa gift 
 1. **User:** `id`, `google_id`, `email`, `name`, `avatar`, `telegram_chat_id`, `connect_token` (for linking).
 2. **GlobalWishlist:** `id`, `user_id`, `title` (e.g. "$50"), `content`, `share_uuid`.
 3. **Event:** `id`, `code`, `title`, `budget`, `target_count`, `status` (OPEN, MATCHED).
-4. **Participant:** `id`, `user_id`, `event_id`, `wishlist_text`, `santa_for_user_id` (FK).
+4. **Participant:** `id`, `user_id`, `event_id`, `wishlist_text`, `ignored_user_id` (optional FK), `santa_for_user_id` (FK).
 
 ## 5. UI/UX Requirements
 - **Theme:** DaisyUI "Winter" theme (clean, white/blue/red).
