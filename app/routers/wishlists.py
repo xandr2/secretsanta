@@ -14,6 +14,7 @@ from app.models import GlobalWishlist, Participant, User
 from app.services.wishlists import (
     NUMBERED_ITEM,
     active_wishlist_ids,
+    apply_item_action,
     carry_completed_lines,
     checklist,
     checklist_revision,
@@ -112,13 +113,14 @@ def wishlist_form(request: Request, user: User, wishlist=None, form=None, error=
 
 
 def read_wishlist_form(
-    title: Annotated[str, Form()],
+    title: Annotated[str, Form()] = "",
     price_min: Annotated[str, Form()] = "",
     price_max: Annotated[str, Form()] = "",
     additional_info: Annotated[str | None, Form()] = None,
     content: Annotated[str, Form()] = "",
     item_name: Annotated[list[str] | None, Form()] = None,
     item_url: Annotated[list[str] | None, Form()] = None,
+    item_action: Annotated[str, Form()] = "",
 ) -> dict:
     has_rows = item_name is not None or item_url is not None
     return {
@@ -128,6 +130,7 @@ def read_wishlist_form(
         "additional_info": additional_info,
         "content": content,
         "has_rows": has_rows,
+        "item_action": item_action,
         "items": (
             item_rows(item_name, item_url) if has_rows
             else [{"name": name, "url": ""} for name in checklist(content).values()]
@@ -208,6 +211,9 @@ async def create_wishlist(
 ):
     if not user:
         return RedirectResponse(url="/login", status_code=302)
+    if form["item_action"]:
+        form["items"] = apply_item_action(form["items"], form["item_action"])
+        return wishlist_form(request, user, form=form)
     try:
         fields = wishlist_fields(form)
     except ValueError as error:
@@ -242,6 +248,9 @@ async def update_wishlist(
     if not user:
         return RedirectResponse(url="/login", status_code=302)
     wishlist = await require_owned_wishlist(session, wishlist_id, user.id, for_update=True)
+    if form["item_action"]:
+        form["items"] = apply_item_action(form["items"], form["item_action"])
+        return wishlist_form(request, user, wishlist=wishlist, form=form)
     try:
         fields = wishlist_fields(form, wishlist)
     except ValueError as error:

@@ -1,25 +1,38 @@
-{% macro item_row(item) %}
-<div data-item-row class="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 rounded-xl border border-base-300 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-    <label class="col-span-2 min-w-0 sm:col-span-1">
+{% macro item_row(item, index=0) %}
+<div data-item-row class="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 rounded-xl border border-base-300 p-3">
+    <label class="col-span-2 min-w-0">
         <span class="label-text mb-1 block">Item name</span>
-        <input name="item_name" value="{{ item.name }}" class="input input-bordered w-full" placeholder="e.g., A ceramic mug" />
+        <textarea name="item_name" rows="2" class="textarea textarea-bordered block w-full"
+                  placeholder="e.g., A ceramic mug">{{ item.name }}</textarea>
     </label>
-    <label class="min-w-0">
-        <span class="label-text mb-1 block">Link (optional)</span>
-        <input type="url" name="item_url" value="{{ item.url }}" class="input input-bordered w-full" placeholder="https://…" />
-    </label>
-    <button type="button" data-remove-item aria-label="Remove item" class="btn btn-outline btn-square hidden">−</button>
+    <details class="min-w-0" {% if item.url %}open{% endif %}>
+        <summary class="section-link w-fit cursor-pointer gap-1 px-2 text-primary">
+            <span class="inline-flex items-center gap-1">
+                {% if not item.url %}<span aria-hidden="true">+</span>{% endif %}
+                {{ 'Edit link' if item.url else 'Add link' }}
+            </span>
+        </summary>
+        <label class="mt-1 block min-w-0">
+            <span class="label-text mb-1 block">Link (optional)</span>
+            <input inputmode="url" name="item_url" value="{{ item.url }}" class="input input-bordered w-full" placeholder="https://…" />
+        </label>
+    </details>
+    <button type="submit" name="item_action" value="remove:{{ index }}" data-remove-item
+            formnovalidate aria-label="Remove item" title="Remove item"
+            class="btn btn-outline btn-sm min-h-11 min-w-11 text-lg text-secondary">−</button>
 </div>
 {% endmacro %}
 
 {% macro item_editor(items, additional_info) %}
 {% set empty_item = {'name': '', 'url': ''} %}
 <div data-item-editor class="mb-4">
+    <button type="submit" class="hidden" tabindex="-1" aria-hidden="true">Save wishlist</button>
     <div data-item-rows class="grid gap-2">
-        {% for item in items or [empty_item] %}{{ item_row(item) }}{% endfor %}
+        {% for item in items or [empty_item] %}{{ item_row(item, loop.index0) }}{% endfor %}
     </div>
     <template data-item-template>{{ item_row(empty_item) }}</template>
-    <button type="button" data-add-item class="btn btn-sm btn-outline mt-3 hidden">+ Add item</button>
+    <button type="submit" name="item_action" value="add" data-add-item formnovalidate
+            class="btn btn-sm btn-outline mt-3 min-h-11">+ Add item</button>
 </div>
 <label class="form-control mb-4">
     <span class="label-text mb-2 font-semibold">Additional info (optional)</span>

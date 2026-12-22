@@ -2,15 +2,11 @@
 
 {% block title %}{{ guide.title }} - Secret Santa{% endblock %}
 
+{% block public_header_action %}
+<a href="/login" class="btn btn-sm btn-outline">{{ guide.sign_in }}</a>
+{% endblock %}
+
 {% block content %}
-{% if not user %}
-<header class="border-b border-base-300 bg-base-100">
-    <div class="app-width flex min-h-16 items-center justify-between gap-4">
-        <a href="/login" class="font-display text-2xl text-primary">Secret Santa</a>
-        <a href="/login" class="btn btn-sm btn-outline">{{ guide.sign_in }}</a>
-    </div>
-</header>
-{% endif %}
 <main class="page-main">
     <header class="mb-7 flex flex-wrap items-start justify-between gap-4 border-b border-base-300 pb-6">
         <div>

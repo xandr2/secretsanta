@@ -25,6 +25,7 @@ from app.database import get_session
 from app.models import Event, EventStatus, GlobalWishlist, Participant, User
 from app.services.matching import can_run_draw, draw_event, get_event_for_update
 from app.services.wishlists import (
+    apply_item_action,
     budget_distance,
     checklist,
     get_owned_wishlist,
@@ -428,6 +429,7 @@ async def join_event_confirm(
     custom_wishlist: Optional[str] = Form(None),
     item_name: Annotated[list[str] | None, Form()] = None,
     item_url: Annotated[list[str] | None, Form()] = None,
+    item_action: Annotated[str, Form()] = "",
     additional_info: Annotated[str, Form()] = "",
     code: Optional[str] = Form(None),
     user: Optional[User] = Depends(get_current_user),
@@ -473,6 +475,13 @@ async def join_event_confirm(
     wishlist_snapshot_items = None
     selected_wishlist_id = None
     raw_custom_items = item_rows(item_name, item_url)
+    if item_action:
+        wishlists = await get_wishlist_choices(session, user.id, event.budget)
+        return wishlist_selection(
+            request, user, event, wishlists, existing_participant,
+            selected_id=None, custom_items=apply_item_action(raw_custom_items, item_action),
+            custom_info=additional_info,
+        )
     error = None
     if wishlist_id is not None:
         wishlist_text = ""

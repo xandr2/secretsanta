@@ -40,24 +40,27 @@ for (const editor of document.querySelectorAll("[data-item-editor]")) {
     const addButton = editor.querySelector("[data-add-item]");
     const addRow = () => {
         const row = template.content.firstElementChild.cloneNode(true);
-        row.querySelector("[data-remove-item]").classList.remove("hidden");
+        row.querySelector("[data-remove-item]").value = `remove:${rows.children.length}`;
         rows.append(row);
-        row.querySelector('input[name="item_name"]').focus();
+        row.querySelector('[name="item_name"]').focus();
     };
 
-    addButton.classList.remove("hidden");
-    addButton.addEventListener("click", addRow);
-    for (const button of rows.querySelectorAll("[data-remove-item]")) {
-        button.classList.remove("hidden");
-    }
+    addButton.addEventListener("click", (event) => {
+        event.preventDefault();
+        addRow();
+    });
     rows.addEventListener("click", (event) => {
         const button = event.target.closest("[data-remove-item]");
         if (!button) return;
+        event.preventDefault();
         const row = button.closest("[data-item-row]");
         const neighbor = row.nextElementSibling || row.previousElementSibling;
         row.remove();
         if (neighbor) {
-            neighbor.querySelector('input[name="item_name"]').focus();
+            for (const [index, remove] of Array.from(rows.querySelectorAll("[data-remove-item]")).entries()) {
+                remove.value = `remove:${index}`;
+            }
+            neighbor.querySelector('[name="item_name"]').focus();
         } else {
             addRow();
         }

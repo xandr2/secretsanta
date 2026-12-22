@@ -33,6 +33,13 @@ def item_rows(names: list[str] | None, urls: list[str] | None) -> list[dict[str,
     ]
 
 
+def apply_item_action(rows: list[dict[str, str]], action: str) -> list[dict[str, str]]:
+    """Handle add and remove requests from browsers without the editor script."""
+    if action == "add":
+        return [*rows, {"name": "", "url": ""}]
+    return [item for index, item in enumerate(rows) if action != f"remove:{index}"]
+
+
 def parse_item_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
     items = []
     for name_and_url in rows:

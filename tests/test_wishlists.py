@@ -157,7 +157,7 @@ async def test_wishlist_rows_keep_links_aligned_when_editing(authenticated_clien
     wishlist = await db_session.scalar(select(GlobalWishlist))
     edit_url = f"/wishlists/{wishlist.id}/edit"
     share_url = f"/wishlists/share/{wishlist.share_uuid}"
-    assert 'value="1. A paperback"' in client.get(edit_url).text
+    assert '>1. A paperback</textarea>' in client.get(edit_url).text
     assert "The linked stores have sales." in client.get(share_url).text
 
     invalid = client.post(edit_url, data={
@@ -211,3 +211,31 @@ async def test_custom_wishlist_links_and_info_on_draw_result(
     result = client.get(event_url)
     assert 'href="https://shop.example/mug"' in result.text
     assert "Any color is fine." in result.text
+
+
+async def test_item_controls_preserve_draft_without_javascript(authenticated_client, db_session):
+    client = authenticated_client
+    draft = {
+        "title": "",
+        "item_name": ["A mug"],
+        "item_url": ["https://shop.example/mug"],
+        "additional_info": "Any color is fine.",
+    }
+    added = client.post("/wishlists/create", data={**draft, "item_action": "add"})
+    assert added.status_code == 200
+    assert added.text.count('name="item_name"') == 3  # Two form rows and the template.
+    assert 'value="https://shop.example/mug"' in added.text
+    assert "Any color is fine." in added.text
+    assert await db_session.scalar(select(GlobalWishlist)) is None
+
+    removed = client.post("/wishlists/create", data={
+        **draft,
+        "item_name": ["A mug", "A book"],
+        "item_url": ["https://shop.example/mug", ""],
+        "item_action": "remove:0",
+    })
+    assert removed.status_code == 200
+    assert removed.text.count('name="item_name"') == 2
+    assert ">A book</textarea>" in removed.text
+    assert "https://shop.example/mug" not in removed.text
+    assert await db_session.scalar(select(GlobalWishlist)) is None

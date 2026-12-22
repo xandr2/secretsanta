@@ -59,7 +59,7 @@ async def test_html_uses_same_origin_assets_and_security_headers(authenticated_c
     assert "default-src 'self'" in response.headers["Content-Security-Policy"]
     assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
     assert f'href="/static/app.css?v={__version__}"' in response.text
-    assert 'src="/static/app.js"' in response.text
+    assert 'src="/static/app.js?v=' in response.text
     assert "cdn.tailwindcss.com" not in response.text
     for path, content_type in (("/static/app.css", "text/css"), ("/static/app.js", "javascript")):
         asset = client.get(path)
