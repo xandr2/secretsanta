@@ -83,6 +83,8 @@ class GlobalWishlist(SQLModel, table=True):
     user_id: int = Field(foreign_key="user.id")
     title: str
     content: str = ""
+    additional_info: str = ""
+    item_links: dict[str, str] = Field(default_factory=dict, sa_type=JSON)
     price_min_cents: int | None = None
     price_max_cents: int | None = None
     completed_lines: list[int] = Field(default_factory=list, sa_type=JSON)
@@ -140,6 +142,8 @@ class Participant(SQLModel, table=True):
     user_id: int = Field(foreign_key="user.id")
     event_id: int = Field(foreign_key="event.id")
     wishlist_text: str = ""
+    wishlist_info: str = ""
+    wishlist_items: list[dict[str, str]] | None = Field(default=None, sa_type=JSON)
     wishlist_id: int | None = Field(default=None, foreign_key="globalwishlist.id", index=True)
     ignored_user_id: int | None = Field(default=None, foreign_key="user.id")
     santa_for_user_id: Optional[int] = Field(default=None, foreign_key="user.id")

@@ -4,7 +4,7 @@
 HELP_TOPICS = {
     "login": (904, 374),
     "telegram": (672, 488),
-    "wishlists": (672, 706),
+    "wishlists": (672, 940),
     "sharing": (600, 508),
     "events": (960, 545),
     "ignore": (960, 688),
@@ -33,9 +33,10 @@ GUIDES = {
             ),
             "wishlists": (
                 "Create a wishlist",
-                "Go to Wishlists → Create wishlist. Enter a title, add one gift idea per line, "
-                "and set an optional price range. Save with “Create Wishlist.”",
-                "The wishlist form shows a title, price range, and gift ideas. The arrow points to Create Wishlist.",
+                "Go to Wishlists → Create wishlist. Enter a title and use “+ Add item” for each gift idea. "
+                "You can add a link to any item, set a price range, or leave shopping tips in “Additional info.” "
+                "Save with “Create Wishlist.”",
+                "Arrows point to the optional item link, Add item, and Additional info on the wishlist form.",
             ),
             "sharing": (
                 "Share a wishlist with friends",
@@ -91,9 +92,10 @@ GUIDES = {
             ),
             "wishlists": (
                 "Створення списку бажань",
-                "Перейдіть до Wishlists → Create wishlist. Введіть назву й додайте по одному подарунку "
-                "в кожному рядку. За бажанням вкажіть діапазон цін. Натисніть «Create Wishlist», щоб зберегти список.",
-                "У формі є назва, діапазон цін і подарунки. Стрілка вказує на кнопку Create Wishlist.",
+                "Перейдіть до Wishlists → Create wishlist. Введіть назву й натискайте «+ Add item», "
+                "щоб додати кожен подарунок. За бажанням додайте посилання, вкажіть діапазон цін або "
+                "залиште поради щодо покупок у полі «Additional info». Збережіть список кнопкою «Create Wishlist».",
+                "Стрілки вказують на поле для посилання, кнопку Add item і поле Additional info.",
             ),
             "sharing": (
                 "Як поділитися списком із друзями",
@@ -151,9 +153,10 @@ GUIDES = {
             ),
             "wishlists": (
                 "Создание списка желаний",
-                "Перейдите в Wishlists → Create wishlist. Введите название и добавьте по одной идее подарка "
-                "в каждой строке. При желании укажите диапазон цен. Нажмите «Create Wishlist», чтобы сохранить список.",
-                "В форме есть название, диапазон цен и подарки. Стрелка указывает на кнопку Create Wishlist.",
+                "Перейдите в Wishlists → Create wishlist. Введите название и нажимайте «+ Add item», "
+                "чтобы добавить каждый подарок. При желании добавьте ссылку, укажите диапазон цен или "
+                "оставьте советы по покупке в поле «Additional info». Сохраните список кнопкой «Create Wishlist».",
+                "Стрелки указывают на поле для ссылки, кнопку Add item и поле Additional info.",
             ),
             "sharing": (
                 "Как поделиться списком с друзьями",

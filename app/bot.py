@@ -377,11 +377,16 @@ async def send_match_notifications(event_id: int, session: AsyncSession) -> None
         )
         target_participant = target_participant_result.scalar_one_or_none()
 
-        wishlist_text = (
-            target_participant.wishlist_text
-            if target_participant and target_participant.wishlist_text
-            else "No wishlist provided."
-        )
+        wishlist_text = "No wishlist provided."
+        if target_participant and target_participant.wishlist_text:
+            wishlist_text = target_participant.wishlist_text
+            if target_participant.wishlist_items:
+                wishlist_text = "\n".join(
+                    f"• {item['name']} — {item['url']}" if item["url"] else f"• {item['name']}"
+                    for item in target_participant.wishlist_items
+                )
+            if target_participant.wishlist_info:
+                wishlist_text = f"Additional info: {target_participant.wishlist_info}\n\n{wishlist_text}"
 
         try:
             await bot_application.bot.send_message(

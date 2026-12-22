@@ -4,6 +4,8 @@ import re
 from collections import defaultdict
 from decimal import Decimal
 from hashlib import sha256
+from itertools import zip_longest
+from urllib.parse import urlsplit
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +24,56 @@ def checklist(content: str) -> dict[int, str]:
             numbered = NUMBERED_ITEM.match(line)
             items[index] = numbered[1] if numbered else line
     return items
+
+
+def item_rows(names: list[str] | None, urls: list[str] | None) -> list[dict[str, str]]:
+    return [
+        {"name": name, "url": url}
+        for name, url in zip_longest(names or [], urls or [], fillvalue="")
+    ]
+
+
+def parse_item_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
+    items = []
+    for name_and_url in rows:
+        name = " ".join(name_and_url["name"].splitlines()).strip()
+        url = name_and_url["url"].strip()
+        if not name:
+            if url:
+                raise ValueError("Enter an item name for each link.")
+            continue
+        if url:
+            try:
+                parts = urlsplit(url)
+                valid_url = (
+                    parts.scheme in {"http", "https"}
+                    and parts.hostname
+                    and parts.username is None
+                    and (parts.port is None or parts.port > 0)
+                    and not re.search(r"[\s\\\x00-\x1f\x7f]", url)
+                )
+            except ValueError:
+                valid_url = False
+            if not valid_url:
+                raise ValueError("Item links must be valid web addresses starting with https:// or http://.")
+        items.append({"name": name, "url": url})
+    return items
+
+
+def numbered_content(items: list[dict[str, str]]) -> str:
+    return "\n".join(f"{index}. {item['name']}" for index, item in enumerate(items, start=1))
+
+
+def wishlist_items(wishlist: GlobalWishlist) -> dict[int, dict[str, str]]:
+    return {
+        index: {"name": name, "url": wishlist.item_links.get(str(index), "")}
+        for index, name in checklist(wishlist.content).items()
+    }
+
+
+def pending_items(wishlist: GlobalWishlist) -> list[dict[str, str]]:
+    completed = set(wishlist.completed_lines)
+    return [item for index, item in wishlist_items(wishlist).items() if index not in completed]
 
 
 def checklist_revision(wishlist: GlobalWishlist) -> str:

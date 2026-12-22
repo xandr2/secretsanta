@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "wishlists/item_display.html" import item_name, wishlist_info %}
 
 {% block title %}My Wishlists - Secret Santa{% endblock %}
 
@@ -21,6 +22,9 @@
                 {% if item.locked %}
                 <p class="mt-2 text-sm font-medium text-secondary">Locked while used in an active event.</p>
                 {% endif %}
+                {% if item.wishlist.additional_info %}
+                <div class="mt-4">{{ wishlist_info(item.wishlist.additional_info) }}</div>
+                {% endif %}
                 {% if item.checklist %}
                 <form method="post" action="/wishlists/{{ item.wishlist.id }}/checklist" class="mt-4">
                     {% include "csrf_field.html" %}
@@ -29,15 +33,17 @@
                         {{ item.wishlist.completed_lines|length }} of {{ item.checklist|length }} complete
                     </p>
                     <ul class="divide-y divide-base-300 rounded-xl border border-base-300">
-                        {% for index, text in item.checklist.items() %}
+                        {% for index, row in item.checklist.items() %}
                         {% set done = index in item.wishlist.completed_lines %}
-                        <li>
-                            <label class="flex min-h-11 items-start gap-3 rounded-lg px-3 py-2.5 {% if not item.locked %}cursor-pointer hover:bg-base-200{% endif %}">
-                                <input type="checkbox" class="checkbox checkbox-primary checkbox-sm shrink-0"
-                                       name="completed_lines" value="{{ index }}"
-                                       {% if done %}checked{% endif %} {% if item.locked %}disabled{% endif %} />
-                                <span class="min-w-0 break-words text-sm {% if done %}line-through text-base-content/65{% endif %}">{{ text }}</span>
-                            </label>
+                        {% set check_id = 'wishlist-' ~ item.wishlist.id ~ '-item-' ~ index %}
+                        <li class="flex min-h-11 items-start gap-3 rounded-lg px-3 py-2.5 {% if not item.locked %}hover:bg-base-200{% endif %}">
+                            <input type="checkbox" class="checkbox checkbox-primary checkbox-sm shrink-0"
+                                   id="{{ check_id }}" aria-label="Mark {{ row.name }} complete"
+                                   name="completed_lines" value="{{ index }}"
+                                   {% if done %}checked{% endif %} {% if item.locked %}disabled{% endif %} />
+                            <span class="min-w-0 break-words text-sm {% if done %}line-through text-base-content/65{% endif %}">
+                                {% if row.url %}{{ item_name(row) }}{% else %}<label for="{{ check_id }}">{{ row.name }}</label>{% endif %}
+                            </span>
                         </li>
                         {% endfor %}
                     </ul>

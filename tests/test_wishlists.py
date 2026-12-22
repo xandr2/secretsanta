@@ -5,8 +5,10 @@ This module tests CRUD operations for wishlists and sharing.
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
-from app.models import GlobalWishlist, User
+from app.models import Event, GlobalWishlist, Participant, User
+from tests.auth_helpers import log_in
 
 
 @pytest.mark.asyncio
@@ -89,8 +91,6 @@ async def test_delete_wishlist(authenticated_client: TestClient, db_session, tes
     assert response.status_code == 302
 
     # Verify deletion
-    from sqlalchemy import select
-
     result = await db_session.execute(
         select(GlobalWishlist).where(GlobalWishlist.id == wishlist_id)
     )
@@ -139,3 +139,75 @@ async def test_wishlist_formatting(authenticated_client: TestClient, db_session,
     formatted = format_wishlist_content(content)
     assert formatted["is_list"] is True
     assert formatted["items"] == [f"item {i}" for i in range(1, 12)]
+
+
+async def test_wishlist_rows_keep_links_aligned_when_editing(authenticated_client, db_session):
+    client = authenticated_client
+    create = client.post(
+        "/wishlists/create",
+        data={
+            "title": "Books and mugs",
+            "item_name": ["A mug", "", "1. A paperback"],
+            "item_url": ["https://shop.example/mug", "", "https://shop.example/book"],
+            "additional_info": "The linked stores have sales.",
+        },
+        follow_redirects=False,
+    )
+    assert create.status_code == 302
+    wishlist = await db_session.scalar(select(GlobalWishlist))
+    edit_url = f"/wishlists/{wishlist.id}/edit"
+    share_url = f"/wishlists/share/{wishlist.share_uuid}"
+    assert 'value="1. A paperback"' in client.get(edit_url).text
+    assert "The linked stores have sales." in client.get(share_url).text
+
+    invalid = client.post(edit_url, data={
+        "title": wishlist.title,
+        "item_name": ["A paperback"],
+        "item_url": ["ftp://shop.example/book"],
+    })
+    assert invalid.status_code == 400
+    assert "Item links must be valid web addresses" in invalid.text
+    assert 'value="ftp://shop.example/book"' in invalid.text
+
+    saved = client.post(edit_url, data={
+        "title": wishlist.title,
+        "item_name": ["1. A paperback"],
+        "item_url": ["https://shop.example/book"],
+        "additional_info": "",
+    }, follow_redirects=False)
+    assert saved.status_code == 302
+    shared = client.get(share_url)
+    assert 'href="https://shop.example/book"' in shared.text
+    assert ">1. A paperback</a>" in shared.text
+    assert "shop.example/mug" not in shared.text
+    assert "The linked stores have sales." not in shared.text
+
+
+async def test_custom_wishlist_links_and_info_on_draw_result(
+    client, db_session, test_user, other_user
+):
+    event = Event(code="CUSTOM", title="Exchange", budget=25, target_count=2, creator_id=test_user.id)
+    db_session.add(event)
+    await db_session.flush()
+    db_session.add(Participant(
+        user_id=other_user.id, event_id=event.id, wishlist_text="Tea",
+    ))
+    await db_session.commit()
+
+    event_url = f"/events/{event.id}"
+    log_in(client, test_user)
+    joined = client.post(f"{event_url}/join-confirm", data={
+        "item_name": ["A mug"],
+        "item_url": ["https://shop.example/mug"],
+        "additional_info": "Any color is fine.",
+    }, follow_redirects=False)
+    assert joined.status_code == 302
+    editor = client.get(f"{event_url}/select-wishlist")
+    assert 'value="https://shop.example/mug"' in editor.text
+    assert "Any color is fine." in editor.text
+
+    assert client.post(f"{event_url}/draw", follow_redirects=False).status_code == 303
+    log_in(client, other_user)
+    result = client.get(event_url)
+    assert 'href="https://shop.example/mug"' in result.text
+    assert "Any color is fine." in result.text

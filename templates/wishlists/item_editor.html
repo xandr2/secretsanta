@@ -1,0 +1,29 @@
+{% macro item_row(item) %}
+<div data-item-row class="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 rounded-xl border border-base-300 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+    <label class="col-span-2 min-w-0 sm:col-span-1">
+        <span class="label-text mb-1 block">Item name</span>
+        <input name="item_name" value="{{ item.name }}" class="input input-bordered w-full" placeholder="e.g., A ceramic mug" />
+    </label>
+    <label class="min-w-0">
+        <span class="label-text mb-1 block">Link (optional)</span>
+        <input type="url" name="item_url" value="{{ item.url }}" class="input input-bordered w-full" placeholder="https://…" />
+    </label>
+    <button type="button" data-remove-item aria-label="Remove item" class="btn btn-outline btn-square hidden">−</button>
+</div>
+{% endmacro %}
+
+{% macro item_editor(items, additional_info) %}
+{% set empty_item = {'name': '', 'url': ''} %}
+<div data-item-editor class="mb-4">
+    <div data-item-rows class="grid gap-2">
+        {% for item in items or [empty_item] %}{{ item_row(item) }}{% endfor %}
+    </div>
+    <template data-item-template>{{ item_row(empty_item) }}</template>
+    <button type="button" data-add-item class="btn btn-sm btn-outline mt-3 hidden">+ Add item</button>
+</div>
+<label class="form-control mb-4">
+    <span class="label-text mb-2 font-semibold">Additional info (optional)</span>
+    <textarea name="additional_info" rows="3" class="textarea textarea-bordered w-full"
+              placeholder="e.g., Any item on the list is fine. Please use the linked stores for sale prices.">{{ additional_info or '' }}</textarea>
+</label>
+{% endmacro %}

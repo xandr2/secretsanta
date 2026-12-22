@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "wishlists/item_display.html" import item_list, wishlist_info %}
 
 {% block title %}{{ wishlist.title }} - Shared Wishlist{% endblock %}
 
@@ -13,10 +14,9 @@
                 <p class="rounded-lg bg-base-200 px-2 py-1 font-medium">{{ price }}</p>
             </div>
         </header>
+        {{ wishlist_info(wishlist.additional_info) }}
         {% if items %}
-        <ul class="list-disc space-y-2 rounded-xl bg-base-200 p-4 pl-9">
-            {% for item in items %}<li class="break-words">{{ item }}</li>{% endfor %}
-        </ul>
+        {{ item_list(items) }}
         {% else %}
         <p class="empty-state">No items available.</p>
         {% endif %}

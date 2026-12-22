@@ -62,11 +62,20 @@ async def test_checklist_visibility_and_active_event_lock(
     # Reordering or adding items preserves completion on the existing item.
     response = client.post(
         f"{path}/edit",
-        data={"title": "Books", "content": "1. A cookbook\n2. A novel\n3. A dictionary"},
+        data={
+            "title": "Books",
+            "item_name": ["A cookbook", "A novel", "A dictionary"],
+            "item_url": ["https://shop.example/cookbook", "https://shop.example/novel", ""],
+            "additional_info": "Any one book is fine.",
+        },
         follow_redirects=False,
     )
     assert response.status_code == 302
-    assert "A novel" not in client.get(share).text
+    public = client.get(share)
+    assert "A novel" not in public.text
+    assert 'href="https://shop.example/cookbook"' in public.text
+    assert "https://shop.example/novel" not in public.text
+    assert "Any one book is fine." in public.text
     assert "A novel" not in client.get(f"/events/{event.id}/select-wishlist").text
 
     assert (
@@ -79,6 +88,11 @@ async def test_checklist_visibility_and_active_event_lock(
     assert participant.wishlist_id == wishlist.id
     assert "A cookbook" in participant.wishlist_text
     assert "A novel" not in participant.wishlist_text
+    assert participant.wishlist_items == [
+        {"name": "A cookbook", "url": "https://shop.example/cookbook"},
+        {"name": "A dictionary", "url": ""},
+    ]
+    assert participant.wishlist_info == "Any one book is fine."
 
     locked_page = client.get("/wishlists/")
     assert "Locked while used in an active event" in locked_page.text
@@ -101,6 +115,8 @@ async def test_checklist_visibility_and_active_event_lock(
     await db_session.refresh(participant)
     assert participant.wishlist_id is None
     assert "A novel" not in participant.wishlist_text
+    assert participant.wishlist_items[0]["url"] == "https://shop.example/cookbook"
+    assert participant.wishlist_info == "Any one book is fine."
 
 
 async def test_invite_wishlist_order_and_budget_validation(
@@ -199,14 +215,17 @@ async def test_upgrade_preserves_legacy_wishlists_and_snapshots(tmp_path, monkey
             assert user.one() == ("Santa", 0, 0)
             row = (
                 await conn.exec_driver_sql(
-                    "SELECT content, price_min_cents, price_max_cents, completed_lines FROM globalwishlist"
+                    "SELECT content, price_min_cents, price_max_cents, completed_lines, "
+                    "additional_info, item_links FROM globalwishlist"
                 )
             ).one()
-            assert row == ("Books", None, None, "[]")
+            assert row == ("Books", None, None, "[]", "", "{}")
             row = (
-                await conn.exec_driver_sql("SELECT wishlist_text, wishlist_id FROM participant")
+                await conn.exec_driver_sql(
+                    "SELECT wishlist_text, wishlist_id, wishlist_info, wishlist_items FROM participant"
+                )
             ).one()
-            assert row == ("A past snapshot", None)
+            assert row == ("A past snapshot", None, "", None)
     finally:
         await engine.dispose()
 

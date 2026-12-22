@@ -25,11 +25,8 @@
     <p id="price-help" class="label-text-alt mt-2">Enter one amount for a fixed price, or leave both fields blank for no price.</p>
 </fieldset>
 
-<div class="form-control mb-4">
-    <label class="label" for="content">
-        <span class="label-text font-semibold">Items</span>
-    </label>
-    <textarea id="content" name="content" placeholder="Enter one wishlist item per line"
-              class="textarea textarea-bordered h-32" aria-describedby="items-help">{{ form.content }}</textarea>
-    <p id="items-help" class="label-text-alt mt-2">Use one line for each item you want to check off.</p>
-</div>
+{% from "wishlists/item_editor.html" import item_editor %}
+<fieldset class="min-w-0">
+    <legend class="label-text mb-2 font-semibold">Items</legend>
+    {{ item_editor(form["items"], form.additional_info) }}
+</fieldset>

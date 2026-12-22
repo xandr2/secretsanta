@@ -1,10 +1,12 @@
 {% extends "base.html" %}
+{% from "wishlists/item_editor.html" import item_editor %}
 
 {% block title %}Select Wishlist - Secret Santa{% endblock %}
 
 {% block content %}
 {% set blocked = error and not retry %}
 {% set can_view_event = current_participant or event.creator_id == user.id %}
+{% set selected_id = selected_id if wishlists|selectattr('wishlist.id', 'equalto', selected_id)|list else none %}
 <main class="page-main max-w-3xl">
     <header class="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div class="min-w-0">
@@ -38,7 +40,8 @@
                 <div class="grid gap-2">
                     {% for choice in wishlists %}
                     <label class="wishlist-option">
-                        <input type="radio" name="wishlist_id" value="{{ choice.wishlist.id }}" class="radio radio-primary mt-1 shrink-0" />
+                        <input type="radio" name="wishlist_id" value="{{ choice.wishlist.id }}" class="radio radio-primary mt-1 shrink-0"
+                               {% if selected_id == choice.wishlist.id %}checked{% endif %} />
                         <span class="min-w-0 flex-1">
                             <span class="block break-words font-semibold">{{ choice.wishlist.title }}</span>
                             <span class="mt-1 block text-sm text-base-content/75">{{ choice.price }}</span>
@@ -50,7 +53,7 @@
                     </label>
                     {% endfor %}
                     <label class="wishlist-option">
-                        <input type="radio" name="wishlist_id" value="" class="radio radio-primary shrink-0" checked />
+                        <input type="radio" name="wishlist_id" value="" class="radio radio-primary shrink-0" {% if selected_id is none %}checked{% endif %} />
                         <span class="font-semibold">Use a custom wishlist</span>
                     </label>
                 </div>
@@ -59,15 +62,12 @@
                 <p class="text-sm text-base-content/75">No saved wishlists with available items. Write a custom one below.</p>
                 {% endif %}
 
-                <div class="form-control mt-4">
-                    <label class="label-text mb-2 font-semibold" for="custom_wishlist">Custom wishlist items</label>
-                    <textarea
-                        id="custom_wishlist"
-                        name="custom_wishlist"
-                        placeholder="Enter your wishlist items for this event..."
-                        class="textarea textarea-bordered h-28"
-                    >{% if current_participant and current_participant.wishlist_text %}{{ current_participant.wishlist_text }}{% endif %}</textarea>
-                </div>
+                {% if not blocked %}
+                <fieldset class="mt-4 min-w-0" {% if wishlists %}data-custom-wishlist{% endif %}>
+                    <legend class="label-text mb-2 font-semibold">Custom wishlist items</legend>
+                    {{ item_editor(custom_items, custom_info) }}
+                </fieldset>
+                {% endif %}
             </fieldset>
 
             <div class="mt-6 flex flex-wrap justify-end gap-2">

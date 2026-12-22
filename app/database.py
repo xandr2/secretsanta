@@ -82,10 +82,14 @@ def upgrade_schema(conn: Connection) -> None:
             "price_min_cents": "INTEGER",
             "price_max_cents": "INTEGER",
             "completed_lines": "JSON NOT NULL DEFAULT '[]'",
+            "additional_info": "TEXT NOT NULL DEFAULT ''",
+            "item_links": "JSON NOT NULL DEFAULT '{}'",
         },
         "participant": {
             "wishlist_id": "INTEGER REFERENCES globalwishlist(id)",
             "ignored_user_id": "INTEGER REFERENCES \"user\"(id)",
+            "wishlist_info": "TEXT NOT NULL DEFAULT ''",
+            "wishlist_items": "JSON",
         },
     }
     inspector = inspect(conn)

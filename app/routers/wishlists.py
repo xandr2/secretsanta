@@ -18,9 +18,13 @@ from app.services.wishlists import (
     checklist,
     checklist_revision,
     get_owned_wishlist,
+    item_rows,
+    numbered_content,
+    parse_item_rows,
     parse_price_range,
-    pending_content,
+    pending_items,
     price_label,
+    wishlist_items,
 )
 from app.utils_templates import get_template_context
 
@@ -93,7 +97,8 @@ def wishlist_form(request: Request, user: User, wishlist=None, form=None, error=
     if form is None:
         form = {
             "title": wishlist.title if wishlist else "",
-            "content": wishlist.content if wishlist else "",
+            "items": list(wishlist_items(wishlist).values()) if wishlist else [],
+            "additional_info": wishlist.additional_info if wishlist else "",
         }
         for name in ("price_min", "price_max"):
             cents = getattr(wishlist, f"{name}_cents", None)
@@ -106,10 +111,53 @@ def wishlist_form(request: Request, user: User, wishlist=None, form=None, error=
     )
 
 
-def wishlist_fields(title: str, price_min: str, price_max: str):
-    if not title.strip():
+def read_wishlist_form(
+    title: Annotated[str, Form()],
+    price_min: Annotated[str, Form()] = "",
+    price_max: Annotated[str, Form()] = "",
+    additional_info: Annotated[str | None, Form()] = None,
+    content: Annotated[str, Form()] = "",
+    item_name: Annotated[list[str] | None, Form()] = None,
+    item_url: Annotated[list[str] | None, Form()] = None,
+) -> dict:
+    has_rows = item_name is not None or item_url is not None
+    return {
+        "title": title,
+        "price_min": price_min,
+        "price_max": price_max,
+        "additional_info": additional_info,
+        "content": content,
+        "has_rows": has_rows,
+        "items": (
+            item_rows(item_name, item_url) if has_rows
+            else [{"name": name, "url": ""} for name in checklist(content).values()]
+        ),
+    }
+
+
+def wishlist_fields(form: dict, wishlist: GlobalWishlist | None = None) -> dict:
+    title = form["title"].strip()
+    if not title:
         raise ValueError("Enter a wishlist title.")
-    return parse_price_range(price_min, price_max)
+    lower, upper = parse_price_range(form["price_min"], form["price_max"])
+    content = form["content"]
+    links = wishlist.item_links if wishlist and content == wishlist.content else {}
+    if form["has_rows"]:
+        items = parse_item_rows(form["items"])
+        content = numbered_content(items)
+        links = {str(index): item["url"] for index, item in enumerate(items) if item["url"]}
+    info = form["additional_info"]
+    return {
+        "title": title,
+        "content": content,
+        "item_links": links,
+        "additional_info": (
+            (info or "").strip() if form["has_rows"] or info is not None
+            else (wishlist.additional_info if wishlist else "")
+        ),
+        "price_min_cents": lower,
+        "price_max_cents": upper,
+    }
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -130,7 +178,7 @@ async def list_wishlists(
         {
             "wishlist": wishlist,
             "locked": locked,
-            "checklist": checklist(wishlist.content),
+            "checklist": wishlist_items(wishlist),
             "price": price_label(wishlist),
             "revision": checklist_revision(wishlist),
         }
@@ -154,30 +202,18 @@ async def create_wishlist_form(request: Request, user: User | None = Depends(get
 @router.post("/create", response_class=HTMLResponse, dependencies=[Depends(require_csrf)])
 async def create_wishlist(
     request: Request,
-    title: str = Form(...),
-    content: str = Form(""),
-    price_min: str = Form(""),
-    price_max: str = Form(""),
+    form: Annotated[dict, Depends(read_wishlist_form)],
     user: User | None = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
     if not user:
         return RedirectResponse(url="/login", status_code=302)
     try:
-        lower, upper = wishlist_fields(title, price_min, price_max)
+        fields = wishlist_fields(form)
     except ValueError as error:
-        form = dict(title=title, content=content, price_min=price_min, price_max=price_max)
         return wishlist_form(request, user, form=form, error=str(error))
 
-    session.add(
-        GlobalWishlist(
-            user_id=user.id,
-            title=title.strip(),
-            content=content,
-            price_min_cents=lower,
-            price_max_cents=upper,
-        )
-    )
+    session.add(GlobalWishlist(user_id=user.id, **fields))
     await session.commit()
     return RedirectResponse(url="/wishlists", status_code=302)
 
@@ -199,10 +235,7 @@ async def edit_wishlist_form(
 async def update_wishlist(
     request: Request,
     wishlist_id: int,
-    title: str = Form(...),
-    content: str = Form(""),
-    price_min: str = Form(""),
-    price_max: str = Form(""),
+    form: Annotated[dict, Depends(read_wishlist_form)],
     user: User | None = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -210,16 +243,13 @@ async def update_wishlist(
         return RedirectResponse(url="/login", status_code=302)
     wishlist = await require_owned_wishlist(session, wishlist_id, user.id, for_update=True)
     try:
-        lower, upper = wishlist_fields(title, price_min, price_max)
+        fields = wishlist_fields(form, wishlist)
     except ValueError as error:
-        form = dict(title=title, content=content, price_min=price_min, price_max=price_max)
         return wishlist_form(request, user, wishlist=wishlist, form=form, error=str(error))
 
-    wishlist.title = title.strip()
-    wishlist.completed_lines = carry_completed_lines(wishlist, content)
-    wishlist.content = content
-    wishlist.price_min_cents = lower
-    wishlist.price_max_cents = upper
+    if wishlist.content != fields["content"]:
+        wishlist.completed_lines = carry_completed_lines(wishlist, fields["content"])
+    wishlist.sqlmodel_update(fields)
     await session.commit()
     return RedirectResponse(url="/wishlists", status_code=302)
 
@@ -291,7 +321,7 @@ async def share_wishlist(
             wishlist=wishlist,
             owner=owner,
             price=price_label(wishlist),
-            items=checklist(pending_content(wishlist)).values(),
+            items=pending_items(wishlist),
         ),
         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
     )

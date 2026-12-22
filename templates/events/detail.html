@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "wishlists/item_display.html" import item_list, wishlist_info %}
 
 {% block title %}{{ event.title }} - Secret Santa{% endblock %}
 
@@ -40,9 +41,14 @@
         <h2 id="draw-result" class="font-display text-2xl">Draw result</h2>
         {% if santa_target %}
         <p class="mt-2 font-semibold">You’re giving to {{ santa_target.name }}</p>
-        {% if santa_target_wishlist %}
+        {% if santa_wishlist.wishlist_text %}
         <h3 class="mb-2 mt-4 text-sm font-semibold">Their wishlist</h3>
-        <p class="whitespace-pre-wrap break-words rounded-xl bg-base-100 p-4 text-base-content">{{ santa_target_wishlist }}</p>
+        {{ wishlist_info(santa_wishlist.wishlist_info) }}
+        {% if santa_wishlist.wishlist_items %}
+        {{ item_list(santa_wishlist.wishlist_items) }}
+        {% else %}
+        <p class="whitespace-pre-wrap break-words rounded-xl bg-base-100 p-4 text-base-content">{{ santa_wishlist.wishlist_text }}</p>
+        {% endif %}
         {% else %}
         <p class="mt-2 text-sm">No wishlist provided.</p>
         {% endif %}

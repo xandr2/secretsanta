@@ -1,0 +1,22 @@
+{% macro item_name(item) -%}
+    {% if item.url -%}
+    <a href="{{ item.url }}" rel="noreferrer" class="text-primary underline underline-offset-2">{{ item.name }}</a>
+    {%- else -%}
+    {{ item.name }}
+    {%- endif %}
+{%- endmacro %}
+
+{% macro item_list(items) %}
+<ul class="list-disc space-y-2 rounded-xl bg-base-200 p-4 pl-9 text-base-content">
+    {% for item in items %}<li class="break-words">{{ item_name(item) }}</li>{% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro wishlist_info(info) %}
+{% if info %}
+<div class="mb-4 rounded-xl border border-base-300 bg-base-100 p-4 text-base-content">
+    <p class="mb-1 text-sm font-semibold">Additional info</p>
+    <p class="whitespace-pre-wrap break-words text-sm">{{ info }}</p>
+</div>
+{% endif %}
+{% endmacro %}

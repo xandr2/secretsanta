@@ -11,7 +11,7 @@ import math
 import secrets
 import time
 from decimal import Decimal
-from typing import Optional
+from typing import Annotated, Optional
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -26,8 +26,13 @@ from app.models import Event, EventStatus, GlobalWishlist, Participant, User
 from app.services.matching import can_run_draw, draw_event, get_event_for_update
 from app.services.wishlists import (
     budget_distance,
+    checklist,
     get_owned_wishlist,
+    item_rows,
+    numbered_content,
+    parse_item_rows,
     pending_content,
+    pending_items,
     price_bounds,
     price_label,
 )
@@ -127,6 +132,34 @@ async def get_wishlist_choices(session: AsyncSession, user_id: int, budget: floa
         if choices and price_bounds(choices[0]["wishlist"]) is not None:
             choices[0]["best_match"] = True
     return choices
+
+
+def wishlist_selection(
+    request: Request,
+    user: User,
+    event: Event,
+    wishlists: list[dict],
+    current_participant: Participant | None,
+    **context,
+):
+    selected_id = current_participant.wishlist_id if current_participant else None
+    items = []
+    info = ""
+    if current_participant and selected_id is None:
+        items = current_participant.wishlist_items or [
+            {"name": name, "url": ""} for name in checklist(current_participant.wishlist_text).values()
+        ]
+        info = current_participant.wishlist_info
+    fields = {"custom_items": items, "custom_info": info, "selected_id": selected_id}
+    fields.update(context)
+    return templates.TemplateResponse(
+        request,
+        "events/select_wishlist.html",
+        get_template_context(
+            request, user=user, event=event, wishlists=wishlists,
+            current_participant=current_participant, **fields,
+        ),
+    )
 
 
 @router.get("", response_class=HTMLResponse)
@@ -337,18 +370,7 @@ async def join_event(
         )
 
     wishlists = await get_wishlist_choices(session, user.id, event.budget)
-
-    return templates.TemplateResponse(
-        request,
-        "events/select_wishlist.html",
-        get_template_context(
-            request,
-            user=user,
-            event=event,
-            wishlists=wishlists,
-            current_participant=current_participant,
-        ),
-    )
+    return wishlist_selection(request, user, event, wishlists, current_participant)
 
 
 @router.get("/{event_id}/select-wishlist", response_class=HTMLResponse)
@@ -393,30 +415,9 @@ async def select_wishlist_for_event(
         # Participants are sent to the event page to see their match
         if current_participant:
             return RedirectResponse(url=f"/events/{event.id}", status_code=302)
-        return templates.TemplateResponse(
-            request,
-            "events/select_wishlist.html",
-            get_template_context(
-                request,
-                user=user,
-                event=event,
-                wishlists=wishlists,
-                current_participant=None,
-                error=MATCHED_EVENT_ERROR,
-            ),
-        )
+        return wishlist_selection(request, user, event, wishlists, None, error=MATCHED_EVENT_ERROR)
 
-    return templates.TemplateResponse(
-        request,
-        "events/select_wishlist.html",
-        get_template_context(
-            request,
-            user=user,
-            event=event,
-            wishlists=wishlists,
-            current_participant=current_participant,
-        ),
-    )
+    return wishlist_selection(request, user, event, wishlists, current_participant)
 
 
 @router.post("/{event_id}/join-confirm", response_class=HTMLResponse, dependencies=[Depends(require_csrf)])
@@ -425,6 +426,9 @@ async def join_event_confirm(
     event_id: int,
     wishlist_id: Optional[int] = Form(None),
     custom_wishlist: Optional[str] = Form(None),
+    item_name: Annotated[list[str] | None, Form()] = None,
+    item_url: Annotated[list[str] | None, Form()] = None,
+    additional_info: Annotated[str, Form()] = "",
     code: Optional[str] = Form(None),
     user: Optional[User] = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
@@ -462,34 +466,33 @@ async def join_event_confirm(
         if existing_participant:
             return RedirectResponse(url=f"/events/{event.id}", status_code=302)
         wishlists = await get_wishlist_choices(session, user.id, event.budget)
-        return templates.TemplateResponse(
-            request,
-            "events/select_wishlist.html",
-            get_template_context(
-                request,
-                user=user,
-                event=event,
-                wishlists=wishlists,
-                current_participant=None,
-                error=MATCHED_EVENT_ERROR,
-            ),
-        )
+        return wishlist_selection(request, user, event, wishlists, None, error=MATCHED_EVENT_ERROR)
 
-    # Determine wishlist text
-    wishlist_text = ""
+    wishlist_text = custom_wishlist or ""
+    wishlist_info = additional_info.strip()
+    wishlist_snapshot_items = None
     selected_wishlist_id = None
+    raw_custom_items = item_rows(item_name, item_url)
+    error = None
     if wishlist_id is not None:
+        wishlist_text = ""
+        wishlist_info = ""
         wishlist = await get_owned_wishlist(session, wishlist_id, user.id, for_update=True)
         if wishlist:
             wishlist_text = pending_content(wishlist)
+            wishlist_info = wishlist.additional_info
+            wishlist_snapshot_items = pending_items(wishlist)
             selected_wishlist_id = wishlist.id
-    elif custom_wishlist:
-        wishlist_text = custom_wishlist
+    elif item_name is not None or item_url is not None:
+        try:
+            wishlist_snapshot_items = parse_item_rows(raw_custom_items)
+            wishlist_text = numbered_content(wishlist_snapshot_items)
+        except ValueError as exc:
+            error = str(exc)
 
-    error = None
-    if not wishlist_text.strip():
+    if not error and not wishlist_text.strip():
         error = "Please provide a wishlist. You cannot join without a wishlist."
-    elif not existing_participant:
+    if not error and not existing_participant:
         count = await session.scalar(
             select(func.count()).select_from(Participant).where(Participant.event_id == event.id)
         )
@@ -498,33 +501,29 @@ async def join_event_confirm(
 
     if error:
         wishlists = await get_wishlist_choices(session, user.id, event.budget)
-        return templates.TemplateResponse(
-            request,
-            "events/select_wishlist.html",
-            get_template_context(
-                request,
-                user=user,
-                event=event,
-                wishlists=wishlists,
-                current_participant=existing_participant,
-                error=error,
-                retry=True,
-            ),
+        return wishlist_selection(
+            request, user, event, wishlists, existing_participant,
+            error=error, retry=True, selected_id=wishlist_id,
+            custom_items=raw_custom_items or [
+                {"name": name, "url": ""} for name in checklist(custom_wishlist or "").values()
+            ],
+            custom_info=additional_info,
         )
 
+    wishlist_fields = {
+        "wishlist_text": wishlist_text.strip(),
+        "wishlist_id": selected_wishlist_id,
+        "wishlist_items": wishlist_snapshot_items,
+        "wishlist_info": wishlist_info,
+    }
     if existing_participant:
         # Update existing participant's wishlist
-        existing_participant.wishlist_text = wishlist_text.strip()
-        existing_participant.wishlist_id = selected_wishlist_id
-        session.add(existing_participant)
+        existing_participant.sqlmodel_update(wishlist_fields)
         await session.commit()
         # Don't send join notification if already a participant
     else:
         # Create new participant
-        participant = Participant(
-            user_id=user.id, event_id=event.id, wishlist_text=wishlist_text.strip(),
-            wishlist_id=selected_wishlist_id,
-        )
+        participant = Participant(user_id=user.id, event_id=event.id, **wishlist_fields)
         session.add(participant)
         await session.commit()
 
@@ -595,12 +594,12 @@ async def event_detail(
 
     # If matched, get santa target and their wishlist
     santa_target = None
-    santa_target_wishlist = None
+    santa_wishlist = None
     if event.status == EventStatus.MATCHED and current_participant:
         for participant, member in participants_data:
             if member.id == current_participant.santa_for_user_id:
                 santa_target = member
-                santa_target_wishlist = participant.wishlist_text
+                santa_wishlist = participant
                 break
 
     participants = [{"participant": p, "user": u} for p, u in participants_data]
@@ -625,7 +624,7 @@ async def event_detail(
             participants=participants,
             current_participant=current_participant,
             santa_target=santa_target,
-            santa_target_wishlist=santa_target_wishlist,
+            santa_wishlist=santa_wishlist,
             is_creator=is_creator,
             draw_ready=is_creator and can_run_draw(event, [p for p, _ in participants_data]),
             join_link=join_link,
